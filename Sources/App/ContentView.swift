@@ -147,10 +147,6 @@ struct ContentView: View {
                 coordinator.runPipeline(respringOnly: true)
             }
             rowDivider
-            menuRow(icon: "arrow.down.app", title: "Install Sileo", showChevron: false) {
-                coordinator.installSileo()
-            }
-            rowDivider
             menuRow(icon: "info.circle", title: "Credits", showChevron: true) {
                 showCredits = true
             }
@@ -439,17 +435,6 @@ struct ContentView: View {
                     LabeledContent("Build", value: coordinator.deviceInfo.osBuild)
                     LabeledContent("iOS", value: iosVersion)
                 }
-                Section("SpringBoard Tweaks") {
-                    Toggle("5 Icon Dock", isOn: $coordinator.tweakFiveIconDock)
-                    Toggle("Hide Icon Labels", isOn: $coordinator.tweakHideLabels)
-                    Toggle("Grid App Switcher", isOn: $coordinator.tweakGridSwitcher)
-                    Toggle("Floating Dock", isOn: $coordinator.tweakFloatingDock)
-                    Toggle("Debug Overlay", isOn: $coordinator.tweakDebugOverlay)
-                }
-                Section("Engine") {
-                    LabeledContent("KRW", value: "ANE F2")
-                    LabeledContent("Post-Exploit", value: "SBX / VFS / RemoteCall")
-                }
             }
             .navigationTitle("Settings")
             .toolbar {
@@ -464,6 +449,10 @@ struct ContentView: View {
     private var creditsSheet: some View {
         NavigationStack {
             List {
+                Section("Developers") {
+                    LabeledContent("Creator", value: "Millifaro")
+                    LabeledContent("Assistant", value: "Gemini")
+                }
                 Section("Trollmine") {
                     Text("Semi-jailbreak & tweak loader powered by ANE F2 KRW, SBX escape, VFS overwrite and SpringBoard RemoteCall.")
                         .font(.footnote)
