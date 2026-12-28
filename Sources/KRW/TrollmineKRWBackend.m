@@ -5,9 +5,16 @@
 
 extern void offsets_apply_profile_layout(void);
 
+static int g_last_krw_rc = 0;
+
+int trollmine_krw_last_error(void) {
+    return g_last_krw_rc;
+}
+
 static bool f2_init(sm_krw_info_t *out_info) {
     offsets_apply_profile_layout();
-    if (ds_run() != 0) {
+    g_last_krw_rc = ds_run();
+    if (g_last_krw_rc != 0) {
         return false;
     }
     const krw_ctx_t *ctx = krw_ctx();

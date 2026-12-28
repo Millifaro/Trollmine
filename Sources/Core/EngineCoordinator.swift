@@ -87,7 +87,8 @@ final class EngineCoordinator: ObservableObject {
 
             guard runResult.0 else {
                 stage = .failed
-                log("KRW initialization failed")
+                let rc = trollmine_krw_last_error()
+                log("KRW initialization failed (ds_run rc=\(rc))")
                 return
             }
             log(String(format: "KRW ready: kbase=0x%llx slide=0x%llx", runResult.1.kernel_base, runResult.1.kernel_slide))
