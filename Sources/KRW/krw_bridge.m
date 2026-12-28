@@ -35,7 +35,12 @@
 #include <CoreFoundation/CoreFoundation.h>
 #import <Foundation/Foundation.h>
 #import <IOKit/IOKitLib.h>
+#import "vm.h"
+#import "vfs.h"
 #import <mach-o/loader.h>
+static inline bool recover_krw_primitives(void) { return false; }
+static inline bool transfer_krw_to_launchd(void) { return false; }
+static inline int decrypt_binary_pid(const char *inpath, pid_t pid, const char *outpath) { (void)inpath; (void)pid; (void)outpath; return -1; }
 struct vmobj vmgetptr(uint64_t map, uint64_t address);
 #include <limits.h>
 
