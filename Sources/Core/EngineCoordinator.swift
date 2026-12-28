@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import UIKit
+import CoreMotion
 
 enum PipelineStage: String {
     case idle = "Idle"
@@ -56,6 +57,8 @@ final class EngineCoordinator: ObservableObject {
     @Published var steps: [ProgressStep] = []
     @Published var appliedMask: Int32 = 0
     @Published var logs: [String] = []
+    @Published var gravitonArmed = false
+    @Published var gravitonActive = false
 
     @AppStorage("tweak.fiveIconDock") var tweakFiveIconDock = false
     @AppStorage("tweak.hideLabels") var tweakHideLabels = false
@@ -66,6 +69,13 @@ final class EngineCoordinator: ObservableObject {
     let deviceInfo = DeviceInfo.current()
 
     private let profileStore = ProfileStore()
+    private let motionManager = CMMotionManager()
+    private let gravityQueue = DispatchQueue(label: "trollmine.gravity", qos: .userInitiated)
+    private var gravityKrwActive = false
+    private var gravityStarting = false
+    private var lastShakeTime: TimeInterval = 0
+    private var lastTiltUpdate: TimeInterval = 0
+    private var bgTaskId: UIBackgroundTaskIdentifier = .invalid
 
     var desiredMask: Int32 {
         var m: Int32 = 0
@@ -268,5 +278,128 @@ final class EngineCoordinator: ObservableObject {
 
     func installSileo() {
         _ = SileoInstaller.triggerOTAInstall()
+    }
+
+    func setGravitonArmed(_ armed: Bool) {
+        if armed {
+            armGraviton()
+        } else {
+            stopGraviton()
+        }
+    }
+
+    private func armGraviton() {
+        guard !gravitonArmed else { return }
+        gravitonArmed = true
+        statusText = "Graviton armed — shake phone!"
+
+        if bgTaskId == .invalid {
+            bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "TrollmineGraviton") { [weak self] in
+                Task { @MainActor in
+                    self?.endBgTask()
+                }
+            }
+        }
+
+        guard motionManager.isDeviceMotionAvailable else {
+            statusText = "Motion sensor unavailable"
+            return
+        }
+        motionManager.deviceMotionUpdateInterval = 1.0 / 20.0
+        motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+            guard let self, let motion, self.gravitonArmed else { return }
+            let now = CACurrentMediaTime()
+
+            let acc = motion.userAcceleration
+            let accelMag = sqrt(acc.x * acc.x + acc.y * acc.y + acc.z * acc.z)
+            if accelMag > 1.35 && (now - self.lastShakeTime) > 0.65 {
+                self.lastShakeTime = now
+                if !self.gravitonActive {
+                    self.triggerGravitonStart(withShake: true)
+                } else {
+                    self.gravityQueue.async {
+                        _ = trollmine_gravity_shake(0.65)
+                    }
+                }
+                return
+            }
+
+            if self.gravitonActive && (now - self.lastTiltUpdate) >= 0.08 {
+                self.lastTiltUpdate = now
+                let g = motion.gravity
+                let planar = sqrt(g.x * g.x + g.y * g.y)
+                if planar > 0.08 {
+                    let angle = atan2(-g.y, g.x)
+                    let mag = min(1.8, max(0.35, planar * 1.15))
+                    self.gravityQueue.async {
+                        _ = trollmine_gravity_update(angle, mag)
+                    }
+                }
+            }
+        }
+    }
+
+    func triggerGravitonStart(withShake: Bool = false) {
+        guard !gravityStarting else { return }
+        gravityStarting = true
+        statusText = "Starting Graviton..."
+
+        gravityQueue.async { [weak self] in
+            guard let self else { return }
+            if !self.gravityKrwActive {
+                var info = sm_krw_info_t()
+                guard let backend = trollmine_f2_krw_backend(),
+                      let initFn = backend.pointee.initialize,
+                      initFn(&info) else {
+                    DispatchQueue.main.async {
+                        self.gravityStarting = false
+                        self.statusText = "Graviton KRW failed"
+                    }
+                    return
+                }
+                _ = trollmine_pe_escape_sandbox()
+                self.gravityKrwActive = true
+            }
+
+            let ok = trollmine_gravity_start(true, true, 1.0, 0.35, 0.12)
+            if ok && withShake {
+                _ = trollmine_gravity_shake(0.65)
+            }
+            DispatchQueue.main.async {
+                self.gravityStarting = false
+                self.gravitonActive = ok
+                self.statusText = ok ? "Graviton active — tilt & shake!" : "Graviton failed to start"
+            }
+        }
+    }
+
+    func stopGraviton() {
+        motionManager.stopDeviceMotionUpdates()
+        gravitonArmed = false
+        let wasActive = gravitonActive
+        gravitonActive = false
+        statusText = "Stopping Graviton..."
+
+        gravityQueue.async { [weak self] in
+            guard let self else { return }
+            if wasActive {
+                _ = trollmine_gravity_stop()
+            }
+            if self.gravityKrwActive {
+                trollmine_f2_krw_backend()?.pointee.teardown?()
+                self.gravityKrwActive = false
+            }
+            DispatchQueue.main.async {
+                self.endBgTask()
+                self.statusText = "Graviton stopped"
+            }
+        }
+    }
+
+    private func endBgTask() {
+        if bgTaskId != .invalid {
+            UIApplication.shared.endBackgroundTask(bgTaskId)
+            bgTaskId = .invalid
+        }
     }
 }
