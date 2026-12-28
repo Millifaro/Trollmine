@@ -5,5 +5,6 @@
 #include "../Core/PostExploitProtocol.h"
 #include "../KRW/offsets_profile.h"
 #include "../KRW/TrollmineKRWBackend.h"
+#include "../PostExploit/TrollminePostExploit.h"
 
 #endif /* Trollmine_Bridging_Header_h */

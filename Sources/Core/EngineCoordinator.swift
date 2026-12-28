@@ -69,35 +69,40 @@ final class EngineCoordinator: ObservableObject {
 
             stage = .kernelRW
             log("Initializing ANE F2 KRW backend...")
-            let krwResult = await Task.detached(priority: .userInitiated) { () -> (Bool, sm_krw_info_t, Bool, UInt32) in
+            let runResult = await Task.detached(priority: .userInitiated) { () -> (Bool, sm_krw_info_t, Bool, UInt32, Bool, Bool, Int32) in
                 var info = sm_krw_info_t()
                 guard let backend = trollmine_f2_krw_backend(),
                       let initFn = backend.pointee.initialize,
                       initFn(&info) else {
-                    return (false, info, false, 0)
+                    return (false, info, false, 0, false, false, -1)
                 }
                 var magic: UInt32 = 0
                 let hdrOK = trollmine_krw_verify_header(info.kernel_base, &magic)
+                let sbxOK = trollmine_pe_escape_sandbox()
+                let vfsOK = trollmine_pe_init_vfs()
+                let sbPid = trollmine_pe_test_springboard_remotecall()
                 backend.pointee.teardown?()
-                return (true, info, hdrOK, magic)
+                return (true, info, hdrOK, magic, sbxOK, vfsOK, sbPid)
             }.value
 
-            guard krwResult.0 else {
+            guard runResult.0 else {
                 stage = .failed
                 log("KRW initialization failed")
                 return
             }
-            log(String(format: "KRW ready: kbase=0x%llx slide=0x%llx", krwResult.1.kernel_base, krwResult.1.kernel_slide))
-            log(String(format: "Kernel header magic=0x%08x (%@)", krwResult.3, krwResult.2 ? "OK" : "MISMATCH"))
+            log(String(format: "KRW ready: kbase=0x%llx slide=0x%llx", runResult.1.kernel_base, runResult.1.kernel_slide))
+            log(String(format: "Kernel header magic=0x%08x (%@)", runResult.3, runResult.2 ? "OK" : "MISMATCH"))
 
             stage = .postExploit
-            log("Post-exploit layer pending (SBX / VFS / RemoteCall)")
+            log("SBX escape: \(runResult.4 ? "OK" : "FAILED")")
+            log("VFS init: \(runResult.5 ? "OK" : "FAILED")")
+            log(runResult.6 > 0 ? "SpringBoard RemoteCall getpid=\(runResult.6) (OK)" : "SpringBoard RemoteCall FAILED (code \(runResult.6))")
 
             stage = .bootstrap
             _ = bootstrapManager.prepareEnvironment()
 
             stage = .ready
-            log("Layer 1 complete")
+            log("Layer 2 complete")
         }
     }
 }
