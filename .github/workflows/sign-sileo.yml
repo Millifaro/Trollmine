@@ -72,7 +72,15 @@ jobs:
             (cd /tmp/deps_zstd && ar x pkg.deb && tar -xf data.tar.*)
             ZSTD_DYLIB=$(find /tmp/deps_zstd -name "libzstd.1.dylib" | head -n1)
             cp -L "$ZSTD_DYLIB" /tmp/sileo_work/Payload/Sileo.app/Frameworks/libzstd.1.dylib
+            mkdir -p /tmp/deps_iosexec
+            curl -fL "https://apt.procurs.us/pool/main/iphoneos-arm64-rootless/1800/libiosexec/libiosexec1_1.3.1_iphoneos-arm64.deb" -o /tmp/deps_iosexec/pkg.deb
+            (cd /tmp/deps_iosexec && ar x pkg.deb && tar -xf data.tar.*)
+            IOSEXEC_DYLIB=$(find /tmp/deps_iosexec -name "libiosexec.1.dylib" | head -n1)
+            cp -L "$IOSEXEC_DYLIB" /tmp/sileo_work/Payload/Sileo.app/Frameworks/libiosexec.1.dylib
             python3 -c 'import lief; p="/tmp/sileo_work/Payload/Sileo.app/Sileo"; fat=lief.MachO.parse(p); [b.add(lief.MachO.RPathCommand.create("@executable_path/Frameworks")) for b in fat]; fat.write(p)'
+            for d in /tmp/sileo_work/Payload/Sileo.app/Frameworks/*.dylib; do
+              python3 -c 'import sys,lief; p=sys.argv[1]; fat=lief.MachO.parse(p); [b.add(lief.MachO.RPathCommand.create("@loader_path")) for b in fat]; fat.write(p)' "$d"
+            done
             chmod +x /tmp/sileo_work/Payload/Sileo.app/Sileo
             cd /tmp/sileo_work
             zip -qry /tmp/sileo_raw.ipa Payload
