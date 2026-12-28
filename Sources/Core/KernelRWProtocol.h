@@ -14,7 +14,7 @@ typedef struct {
 
 typedef struct {
     const char *name;
-    bool (*init)(sm_krw_info_t *out_info);
+    bool (*initialize)(sm_krw_info_t *out_info);
     void (*teardown)(void);
     bool (*kread)(uint64_t kaddr, void *uaddr, size_t size);
     bool (*kwrite)(uint64_t kaddr, const void *uaddr, size_t size);

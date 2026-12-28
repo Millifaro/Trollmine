@@ -32,7 +32,7 @@ static bool f2_kwrite(uint64_t kaddr, const void *uaddr, size_t size) {
 
 static const sm_krw_backend_t g_f2_backend = {
     .name = "ane-f2",
-    .init = f2_init,
+    .initialize = f2_init,
     .teardown = f2_teardown,
     .kread = f2_kread,
     .kwrite = f2_kwrite,

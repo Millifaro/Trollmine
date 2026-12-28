@@ -72,7 +72,7 @@ final class EngineCoordinator: ObservableObject {
             let krwResult = await Task.detached(priority: .userInitiated) { () -> (Bool, sm_krw_info_t, Bool, UInt32) in
                 var info = sm_krw_info_t()
                 guard let backend = trollmine_f2_krw_backend(),
-                      let initFn = backend.pointee.init,
+                      let initFn = backend.pointee.initialize,
                       initFn(&info) else {
                     return (false, info, false, 0)
                 }
