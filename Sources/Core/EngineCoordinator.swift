@@ -78,6 +78,7 @@ final class EngineCoordinator: ObservableObject {
                 }
                 var magic: UInt32 = 0
                 let hdrOK = trollmine_krw_verify_header(info.kernel_base, &magic)
+                backend.pointee.teardown?()
                 return (true, info, hdrOK, magic)
             }.value
 
