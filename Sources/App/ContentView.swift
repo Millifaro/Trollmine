@@ -1,10 +1,10 @@
 import SwiftUI
 
 private enum TrollmineTheme {
-    static let menuTint = Color(red: 12 / 255, green: 37 / 255, blue: 113 / 255).opacity(0.42)
-    static let windowTint = Color(red: 4 / 255, green: 5 / 255, blue: 10 / 255).opacity(0.58)
-    static let accentBlue = Color(red: 58 / 255, green: 130 / 255, blue: 246 / 255)
-    static let cardStroke = Color.white.opacity(0.12)
+    static let menuTint = Color(red: 12 / 255, green: 37 / 255, blue: 113 / 255).opacity(0.45)
+    static let windowTint = Color(red: 4 / 255, green: 12 / 255, blue: 28 / 255).opacity(0.42)
+    static let accentBlue = Color(red: 45 / 255, green: 135 / 255, blue: 255 / 255)
+    static let cardStroke = Color.white.opacity(0.14)
 }
 
 struct ContentView: View {
@@ -19,34 +19,37 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            Image("Background_Blue")
-                .resizable()
-                .scaledToFill()
+            Color.clear
+                .background(
+                    Image("Background_Blue")
+                        .resizable()
+                        .scaledToFill()
+                        .blur(radius: 18, opaque: true)
+                )
+                .overlay(TrollmineTheme.windowTint)
                 .ignoresSafeArea()
-                .blur(radius: 28, opaque: true)
-                .overlay(TrollmineTheme.windowTint.ignoresSafeArea())
 
-            VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 headerView
-                    .padding(.top, isExpanded ? 24 : 52)
+                    .padding(.top, isExpanded ? 16 : 44)
                     .padding(.horizontal, 26)
 
-                Spacer(minLength: 20)
-
                 if isExpanded {
+                    Spacer(minLength: 18)
                     expandedLogPanel
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else {
-                    VStack(spacing: 14) {
-                        actionMenuCard
-                        mainActionButton
-                    }
-                    .padding(.horizontal, 22)
-                    .padding(.bottom, 34)
-                    .transition(.opacity)
+                    Spacer(minLength: 24)
+                    actionMenuCard
+                        .padding(.horizontal, 22)
+                    Spacer(minLength: 24)
+                    mainActionButton
+                        .padding(.horizontal, 22)
+                        .padding(.bottom, 28)
                 }
             }
-            .animation(.spring(response: 0.55, dampingFraction: 0.86), value: isExpanded)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .animation(.spring(response: 0.5, dampingFraction: 0.86), value: isExpanded)
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) {
@@ -58,69 +61,80 @@ struct ContentView: View {
     }
 
     private var headerView: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Text("Trollmine")
-                    .font(.system(size: 38, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
-            }
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Trollmine")
+                .font(.system(size: 40, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
             Text("iOS \(iosVersion) (\(coordinator.deviceInfo.osBuild)) • \(coordinator.deviceInfo.machine)")
                 .font(.system(size: 14, weight: .medium))
-                .foregroundColor(.white.opacity(0.75))
-            Text("v0.1.0 • ANE F2 Engine")
+                .foregroundColor(.white.opacity(0.82))
+            Text("ANE F2 • v0.1.0")
                 .font(.system(size: 13, weight: .regular))
-                .foregroundColor(.white.opacity(0.55))
+                .foregroundColor(.white.opacity(0.62))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var actionMenuCard: some View {
         VStack(spacing: 0) {
-            menuRow(icon: "gearshape.fill", title: "Settings") {
+            menuRow(icon: "gearshape", title: "Настройки", showChevron: true) {
                 showSettings = true
             }
-            Divider().background(Color.white.opacity(0.12))
-            menuRow(icon: "terminal.fill", title: "View Last Log") {
-                withAnimation {
-                    isExpanded = true
-                }
+            rowDivider
+            menuRow(icon: "arrow.clockwise", title: "Перезапустить SpringBoard", showChevron: false) {
+                withAnimation { isExpanded = true }
+                coordinator.runPipeline()
             }
-            Divider().background(Color.white.opacity(0.12))
-            menuRow(icon: "info.circle.fill", title: "About Trollmine") {
+            rowDivider
+            menuRow(icon: "terminal", title: "Лог запуска", showChevron: true) {
+                withAnimation { isExpanded = true }
+            }
+            rowDivider
+            menuRow(icon: "info.circle", title: "О проекте", showChevron: true) {
                 showCredits = true
             }
         }
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(.ultraThinMaterial)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(TrollmineTheme.menuTint)
                 )
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(TrollmineTheme.cardStroke, lineWidth: 0.75)
         )
     }
 
-    private func menuRow(icon: String, title: String, action: @escaping () -> Void) -> some View {
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.12))
+            .frame(height: 0.5)
+            .padding(.horizontal, 16)
+    }
+
+    private func menuRow(icon: String, title: String, showChevron: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: 14) {
                 Image(systemName: icon)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundColor(TrollmineTheme.accentBlue)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundColor(.white.opacity(0.92))
                     .frame(width: 24)
                 Text(title)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundColor(.white)
+                    .lineLimit(1)
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.45))
+                if showChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.55))
+                }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 15)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 17)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -128,15 +142,13 @@ struct ContentView: View {
 
     private var mainActionButton: some View {
         Button {
-            withAnimation {
-                isExpanded = true
-            }
+            withAnimation { isExpanded = true }
             coordinator.runPipeline()
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "bolt.fill")
                     .font(.system(size: 17, weight: .semibold))
-                Text(coordinator.isRunning ? "Running..." : "Start Trollmine")
+                Text(coordinator.isRunning ? "Выполняется..." : "Запустить Trollmine")
                     .font(.system(size: 18, weight: .semibold))
             }
             .foregroundColor(.white)
@@ -178,39 +190,38 @@ struct ContentView: View {
                 Spacer()
                 if !coordinator.isRunning {
                     Button {
-                        withAnimation {
-                            isExpanded = false
-                        }
+                        withAnimation { isExpanded = false }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 22))
-                            .foregroundColor(.white.opacity(0.6))
+                            .foregroundColor(.white.opacity(0.65))
                     }
                 }
             }
             .padding(.horizontal, 22)
-            .padding(.top, 22)
+            .padding(.top, 20)
 
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         if coordinator.logs.isEmpty {
-                            Text("Ready to initialize...")
+                            Text("Готов к запуску...")
                                 .font(.system(size: 15, weight: .medium))
-                                .foregroundColor(.white.opacity(0.5))
+                                .foregroundColor(.white.opacity(0.55))
                         } else {
                             ForEach(Array(coordinator.logs.enumerated()), id: \.offset) { idx, line in
                                 let isLatest = idx == coordinator.logs.count - 1
                                 Text(line)
-                                    .font(.system(size: isLatest ? 16 : 14, weight: isLatest ? .semibold : .regular, design: .monospaced))
-                                    .foregroundColor(.white.opacity(isLatest ? 0.96 : 0.62))
+                                    .font(.system(size: isLatest ? 15 : 13, weight: isLatest ? .semibold : .regular, design: .monospaced))
+                                    .foregroundColor(.white.opacity(isLatest ? 0.96 : 0.65))
+                                    .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .id(idx)
                             }
                         }
                     }
                     .padding(.horizontal, 22)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, 28)
                 }
                 .onChange(of: coordinator.logs.count) { count in
                     if count > 0 {
@@ -240,20 +251,20 @@ struct ContentView: View {
     private var settingsSheet: some View {
         NavigationStack {
             List {
-                Section("Target") {
-                    LabeledContent("Machine", value: coordinator.deviceInfo.machine)
-                    LabeledContent("Build", value: coordinator.deviceInfo.osBuild)
+                Section("Устройство") {
+                    LabeledContent("Модель", value: coordinator.deviceInfo.machine)
+                    LabeledContent("Сборка", value: coordinator.deviceInfo.osBuild)
                     LabeledContent("iOS", value: iosVersion)
                 }
-                Section("Engine") {
-                    LabeledContent("KRW Backend", value: "ANE F2")
+                Section("Движок") {
+                    LabeledContent("KRW", value: "ANE F2")
                     LabeledContent("Post-Exploit", value: "SBX / VFS / RemoteCall")
                 }
             }
-            .navigationTitle("Settings")
+            .navigationTitle("Настройки")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { showSettings = false }
+                    Button("Готово") { showSettings = false }
                 }
             }
         }
@@ -264,18 +275,18 @@ struct ContentView: View {
         NavigationStack {
             List {
                 Section("Trollmine") {
-                    Text("Semi-jailbreak & tweak loader built on ANE F2 KRW, SBX escape, VFS overwrite and SpringBoard RemoteCall.")
+                    Text("Semi-jailbreak & tweak loader на базе ANE F2 KRW, SBX escape, VFS overwrite и SpringBoard RemoteCall.")
                         .font(.footnote)
                 }
-                Section("Version") {
-                    LabeledContent("App", value: "Trollmine 0.1.0")
-                    LabeledContent("Architecture", value: "arm64e")
+                Section("Версия") {
+                    LabeledContent("Приложение", value: "Trollmine 0.1.0")
+                    LabeledContent("Архитектура", value: "arm64e")
                 }
             }
-            .navigationTitle("About Trollmine")
+            .navigationTitle("О проекте")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { showCredits = false }
+                    Button("Готово") { showCredits = false }
                 }
             }
         }
