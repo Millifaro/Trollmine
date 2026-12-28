@@ -34,6 +34,7 @@
 #import <IOKit/IOKitLib.h>
 #import <mach/mach.h>
 #import "libkrw.h"
+#include "terminus_backend.h"
 #include "offsets.h"
 #include "offsets_profile.h"
 
