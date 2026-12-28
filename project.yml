@@ -24,6 +24,9 @@ targets:
       - path: Sources
         excludes:
           - "**/*.plist"
+          - "ObjC/**"
+          - "KRW/ed25519/**"
+          - "KRW/ed25519_bridge.c"
       - path: Resources/KRW
         excludes:
           - "terminus_templates/**"

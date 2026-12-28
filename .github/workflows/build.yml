@@ -1,77 +1,57 @@
-name: Build Trollmine IPA (Ubuntu/Theos)
+name: Build Trollmine IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      config:
+        description: "Build configuration"
+        required: false
+        default: "Release"
+        type: choice
+        options:
+          - Release
+          - Debug
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-    env:
-      THEOS: /home/runner/theos
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq build-essential libssl-dev curl git fakeroot rsync zip unzip libtinfo6 perl
+      - name: Install XcodeGen
+        run: brew install xcodegen
 
-      - name: Install Theos, Linux iOS toolchain, and iPhoneOS 16.5 SDK
-        run: |
-          git clone --depth 1 --recursive https://github.com/theos/theos.git "$THEOS"
-          mkdir -p "$THEOS/toolchain" "$THEOS/sdks"
-          curl -fsSL https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz | tar -xJf - -C "$THEOS/toolchain/"
-          curl -fsSL https://github.com/theos/sdks/archive/refs/heads/master.tar.gz | tar -xzf - -C /tmp
-          cp -R /tmp/sdks-master/iPhoneOS16.5.sdk "$THEOS/sdks/"
-          rm -rf /tmp/sdks-master
+      - name: Generate Xcode project
+        run: xcodegen generate
 
-      - name: Stage TheosResources
+      - name: Build unsigned arm64e app
+        env:
+          CONFIG: ${{ inputs.config || 'Release' }}
         run: |
-          mkdir -p TheosResources
-          cp Sources/ObjC/Info.plist TheosResources/Info.plist
-          cp Sources/App/Assets.xcassets/AppIcon.appiconset/*.png TheosResources/
-          cp Sources/App/Assets.xcassets/Background_Blue.imageset/blue.jpg TheosResources/Background_Blue.jpg
-          cp Resources/KRW/*.hwx TheosResources/
-          cp -R Resources/KRW/terminus_templates TheosResources/
+          xcodebuild \
+            -project Trollmine.xcodeproj \
+            -scheme Trollmine \
+            -configuration "$CONFIG" \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            ARCHS=arm64e \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
 
-      - name: Build and stage Trollmine.app with Theos
+      - name: Package IPA
+        env:
+          CONFIG: ${{ inputs.config || 'Release' }}
         run: |
-          make -j$(nproc) stage
-
-      - name: Package unsigned IPA
-        run: |
+          APP_PATH="build/DerivedData/Build/Products/${CONFIG}-iphoneos/Trollmine.app"
           mkdir -p build/Payload
-          STAGED_APP=$(find .theos/_ -name "Trollmine.app" -type d | head -n1)
-          if [ -z "$STAGED_APP" ]; then
-            echo "::error::Staged Trollmine.app not found"
-            exit 1
-          fi
-          cp -R "$STAGED_APP" build/Payload/Trollmine.app
-          rm -rf build/Payload/Trollmine.app/*.dSYM build/Payload/Trollmine.app/_CodeSignature
-          chmod 755 build/Payload/Trollmine.app/Trollmine
-          test -f build/Payload/Trollmine.app/Info.plist
-          test -f build/Payload/Trollmine.app/Background_Blue.jpg
-          test -f build/Payload/Trollmine.app/f2leak_tpl_h15.hwx
+          cp -R "$APP_PATH" build/Payload/
           (cd build && zip -qry Trollmine.ipa Payload)
 
-      - name: Sign Trollmine IPA if secrets are set
-        env:
-          P12_B64: ${{ secrets.P12_BASE64 }}
-          P12_PASS: ${{ secrets.P12_PASSWORD }}
-          PROV_B64: ${{ secrets.MOBILEPROVISION_BASE64 }}
-        run: |
-          if [ -n "$P12_B64" ] && [ -n "$PROV_B64" ]; then
-            git clone --depth 1 https://github.com/zhlynn/zsign.git /tmp/zsign
-            make -C /tmp/zsign/build/linux -j$(nproc)
-            echo "$P12_B64" | base64 -d > /tmp/cert.p12
-            echo "$PROV_B64" | base64 -d > /tmp/profile.mobileprovision
-            /tmp/zsign/bin/zsign -k /tmp/cert.p12 -p "$P12_PASS" -m /tmp/profile.mobileprovision -o build/Trollmine-signed.ipa -z 9 build/Trollmine.ipa
-            rm -f /tmp/cert.p12 /tmp/profile.mobileprovision
-          fi
-
-      - name: Upload Trollmine IPA
+      - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
           name: Trollmine-ipa
-          path: build/Trollmine*.ipa
+          path: build/Trollmine.ipa
