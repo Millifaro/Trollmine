@@ -83,7 +83,7 @@ struct ContentView: View {
             rowDivider
             menuRow(icon: "arrow.clockwise", title: "Перезапустить SpringBoard", showChevron: false) {
                 withAnimation { isExpanded = true }
-                coordinator.runPipeline()
+                coordinator.runPipeline(respringOnly: true)
             }
             rowDivider
             menuRow(icon: "terminal", title: "Лог запуска", showChevron: true) {
@@ -255,6 +255,13 @@ struct ContentView: View {
                     LabeledContent("Модель", value: coordinator.deviceInfo.machine)
                     LabeledContent("Сборка", value: coordinator.deviceInfo.osBuild)
                     LabeledContent("iOS", value: iosVersion)
+                }
+                Section("Твики SpringBoard") {
+                    Toggle("5 иконок в доке", isOn: $coordinator.tweakFiveIconDock)
+                    Toggle("Скрыть подписи иконок", isOn: $coordinator.tweakHideLabels)
+                    Toggle("Сетка App Switcher", isOn: $coordinator.tweakGridSwitcher)
+                    Toggle("Плавающий док", isOn: $coordinator.tweakFloatingDock)
+                    Toggle("Debug Overlay", isOn: $coordinator.tweakDebugOverlay)
                 }
                 Section("Движок") {
                     LabeledContent("KRW", value: "ANE F2")

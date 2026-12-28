@@ -39,6 +39,13 @@ final class EngineCoordinator: ObservableObject {
     @Published var stage: PipelineStage = .idle
     @Published var isRunning = false
     @Published var logs: [String] = []
+
+    @Published var tweakFiveIconDock = false
+    @Published var tweakHideLabels = false
+    @Published var tweakGridSwitcher = false
+    @Published var tweakFloatingDock = false
+    @Published var tweakDebugOverlay = false
+
     let deviceInfo = DeviceInfo.current()
 
     private let profileStore = ProfileStore()
@@ -48,10 +55,18 @@ final class EngineCoordinator: ObservableObject {
         logs.append("[\(stage.rawValue)] \(message)")
     }
 
-    func runPipeline() {
+    func runPipeline(respringOnly: Bool = false) {
         guard !isRunning else { return }
         isRunning = true
         logs.removeAll()
+
+        let tweakCfg = trollmine_tweak_config_t(
+            five_icon_dock: tweakFiveIconDock,
+            hide_icon_labels: tweakHideLabels,
+            grid_app_switcher: tweakGridSwitcher,
+            floating_dock: tweakFloatingDock,
+            debug_overlay: tweakDebugOverlay
+        )
 
         Task {
             defer { isRunning = false }
@@ -69,20 +84,29 @@ final class EngineCoordinator: ObservableObject {
 
             stage = .kernelRW
             log("Initializing ANE F2 KRW backend...")
-            let runResult = await Task.detached(priority: .userInitiated) { () -> (Bool, sm_krw_info_t, Bool, UInt32, Bool, Bool, Int32) in
+            let runResult = await Task.detached(priority: .userInitiated) { () -> (Bool, sm_krw_info_t, Bool, UInt32, Bool, Bool, Int32, Int32, BootstrapResult?) in
                 var info = sm_krw_info_t()
                 guard let backend = trollmine_f2_krw_backend(),
                       let initFn = backend.pointee.initialize,
                       initFn(&info) else {
-                    return (false, info, false, 0, false, false, -1)
+                    return (false, info, false, 0, false, false, -1, 0, nil)
                 }
                 var magic: UInt32 = 0
                 let hdrOK = trollmine_krw_verify_header(info.kernel_base, &magic)
                 let sbxOK = trollmine_pe_escape_sandbox()
                 let vfsOK = trollmine_pe_init_vfs()
-                let sbPid = trollmine_pe_test_springboard_remotecall()
+
+                if respringOnly {
+                    _ = trollmine_pe_respring()
+                    backend.pointee.teardown?()
+                    return (true, info, hdrOK, magic, sbxOK, vfsOK, 0, 0, nil)
+                }
+
+                let boot = BootstrapManager().stageEnvironment()
+                var appliedMask: Int32 = 0
+                let sbPid = trollmine_pe_run_springboard_stage(tweakCfg, &appliedMask)
                 backend.pointee.teardown?()
-                return (true, info, hdrOK, magic, sbxOK, vfsOK, sbPid)
+                return (true, info, hdrOK, magic, sbxOK, vfsOK, sbPid, appliedMask, boot)
             }.value
 
             guard runResult.0 else {
@@ -97,13 +121,25 @@ final class EngineCoordinator: ObservableObject {
             stage = .postExploit
             log("SBX escape: \(runResult.4 ? "OK" : "FAILED")")
             log("VFS init: \(runResult.5 ? "OK" : "FAILED")")
+
+            if respringOnly {
+                stage = .ready
+                log("SpringBoard respring triggered")
+                return
+            }
+
             log(runResult.6 > 0 ? "SpringBoard RemoteCall getpid=\(runResult.6) (OK)" : "SpringBoard RemoteCall FAILED (code \(runResult.6))")
+            if runResult.7 != 0 {
+                log(String(format: "Applied SpringBoard tweaks mask=0x%x", runResult.7))
+            }
 
             stage = .bootstrap
-            _ = bootstrapManager.prepareEnvironment()
+            if let boot = runResult.8 {
+                log(boot.summary)
+            }
 
             stage = .ready
-            log("Layer 2 complete")
+            log("Layer 3 complete")
         }
     }
 }
