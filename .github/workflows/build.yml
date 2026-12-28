@@ -35,15 +35,23 @@ jobs:
           cp Resources/KRW/*.hwx TheosResources/
           cp -R Resources/KRW/terminus_templates TheosResources/
 
-      - name: Build Trollmine.app with Theos
+      - name: Build and stage Trollmine.app with Theos
         run: |
-          make -j$(nproc) FINALPACKAGE=0
+          make -j$(nproc) stage
 
       - name: Package unsigned IPA
         run: |
           mkdir -p build/Payload
-          APP_PATH=$(find .theos/obj -name "Trollmine.app" -type d | head -n1)
-          cp -R "$APP_PATH" build/Payload/
+          STAGED_APP=$(find .theos/_ -name "Trollmine.app" -type d | head -n1)
+          if [ -z "$STAGED_APP" ]; then
+            echo "::error::Staged Trollmine.app not found"
+            exit 1
+          fi
+          cp -R "$STAGED_APP" build/Payload/Trollmine.app
+          rm -rf build/Payload/Trollmine.app/*.dSYM
+          test -f build/Payload/Trollmine.app/Info.plist
+          test -f build/Payload/Trollmine.app/Background_Blue.jpg
+          test -f build/Payload/Trollmine.app/f2leak_tpl_h15.hwx
           (cd build && zip -qry Trollmine.ipa Payload)
 
       - name: Upload Trollmine IPA
