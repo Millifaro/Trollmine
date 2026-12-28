@@ -39,6 +39,8 @@ struct DeviceInfo {
 final class EngineCoordinator: ObservableObject {
     @Published var stage: PipelineStage = .idle
     @Published var isRunning = false
+    @Published var isJailbroken = false
+    @Published var statusText = "Готов к запуску"
     @Published var logs: [String] = []
 
     @AppStorage("tweak.fiveIconDock") var tweakFiveIconDock = false
@@ -55,18 +57,23 @@ final class EngineCoordinator: ObservableObject {
         logs.append("[\(stage.rawValue)] \(message)")
     }
 
-    func runPipeline(respringOnly: Bool = false) {
-        guard !isRunning else { return }
-        isRunning = true
-        logs.removeAll()
-
-        let tweakCfg = trollmine_tweak_config_t(
+    private func currentTweakConfig() -> trollmine_tweak_config_t {
+        trollmine_tweak_config_t(
             five_icon_dock: tweakFiveIconDock,
             hide_icon_labels: tweakHideLabels,
             grid_app_switcher: tweakGridSwitcher,
             floating_dock: tweakFloatingDock,
             debug_overlay: tweakDebugOverlay
         )
+    }
+
+    func runPipeline(respringOnly: Bool = false) {
+        guard !isRunning else { return }
+        isRunning = true
+        logs.removeAll()
+        statusText = "Подготовка профиля..."
+
+        let tweakCfg = currentTweakConfig()
 
         Task {
             defer { isRunning = false }
@@ -78,18 +85,20 @@ final class EngineCoordinator: ObservableObject {
             }
             guard profileOK else {
                 stage = .failed
+                statusText = "Профиль для \(deviceInfo.machine) не найден"
                 log("No signed profile for \(deviceInfo.machine) / \(deviceInfo.osBuild)")
                 return
             }
 
             stage = .kernelRW
+            statusText = "Инициализация ядра..."
             log("Initializing ANE F2 KRW backend...")
-            let runResult = await Task.detached(priority: .userInitiated) { () -> (Bool, sm_krw_info_t, Bool, UInt32, Bool, Bool, Int32, Int32, BootstrapResult?, UInt64, String) in
+            let runResult = await Task.detached(priority: .userInitiated) { () -> (Bool, sm_krw_info_t, Bool, UInt32, Bool, Bool, Int32, Int32, BootstrapResult?) in
                 var info = sm_krw_info_t()
                 guard let backend = trollmine_f2_krw_backend(),
                       let initFn = backend.pointee.initialize,
                       initFn(&info) else {
-                    return (false, info, false, 0, false, false, -1, 0, nil, 0, "")
+                    return (false, info, false, 0, false, false, -1, 0, nil)
                 }
                 var magic: UInt32 = 0
                 let hdrOK = trollmine_krw_verify_header(info.kernel_base, &magic)
@@ -99,33 +108,21 @@ final class EngineCoordinator: ObservableObject {
                 if respringOnly {
                     _ = trollmine_pe_respring()
                     backend.pointee.teardown?()
-                    return (true, info, hdrOK, magic, sbxOK, vfsOK, 0, 0, nil, 0, "")
+                    return (true, info, hdrOK, magic, sbxOK, vfsOK, 0, 0, nil)
                 }
 
                 let boot = BootstrapManager().stageEnvironment()
                 var appliedMask: Int32 = 0
                 let sbPid = trollmine_pe_run_springboard_stage(tweakCfg, &appliedMask)
 
-                var sbDylibHandle: UInt64 = 0
-                var sbDylibErr = ""
-                let fwPath = (Bundle.main.bundlePath as NSString).appendingPathComponent("Frameworks/test_tweak.dylib")
-                if FileManager.default.fileExists(atPath: fwPath) {
-                    var errBuf = [CChar](repeating: 0, count: 512)
-                    sbDylibHandle = fwPath.withCString { p in
-                        trollmine_pe_test_sb_dlopen(p, &errBuf, errBuf.count)
-                    }
-                    sbDylibErr = String(cString: errBuf)
-                } else {
-                    sbDylibErr = "Frameworks/test_tweak.dylib missing in bundle"
-                }
-
                 backend.pointee.teardown?()
-                return (true, info, hdrOK, magic, sbxOK, vfsOK, sbPid, appliedMask, boot, sbDylibHandle, sbDylibErr)
+                return (true, info, hdrOK, magic, sbxOK, vfsOK, sbPid, appliedMask, boot)
             }.value
 
             guard runResult.0 else {
                 stage = .failed
                 let rc = trollmine_krw_last_error()
+                statusText = "Ошибка ядра (код \(rc))"
                 log("KRW initialization failed (ds_run rc=\(rc))")
                 return
             }
@@ -133,11 +130,13 @@ final class EngineCoordinator: ObservableObject {
             log(String(format: "Kernel header magic=0x%08x (%@)", runResult.3, runResult.2 ? "OK" : "MISMATCH"))
 
             stage = .postExploit
+            statusText = "Обход песочницы..."
             log("SBX escape: \(runResult.4 ? "OK" : "FAILED")")
             log("VFS init: \(runResult.5 ? "OK" : "FAILED")")
 
             if respringOnly {
                 stage = .ready
+                statusText = "SpringBoard перезапущен"
                 log("SpringBoard respring triggered")
                 return
             }
@@ -148,20 +147,46 @@ final class EngineCoordinator: ObservableObject {
             }
 
             stage = .bootstrap
+            statusText = "Подготовка окружения..."
             if let boot = runResult.8 {
                 log(boot.summary)
             }
-            if runResult.9 != 0 {
-                log(String(format: "SB dlopen OK: handle=0x%llx", runResult.9))
-            } else {
-                log("SB dlopen FAILED: \(runResult.10)")
-            }
 
             stage = .ready
+            isJailbroken = true
+            statusText = "Готово"
             log("Ready")
+        }
+    }
 
-            if SileoInstaller.triggerOTAInstall() {
-                log("Requested Sileo OTA install")
+    func applyTweaks() {
+        guard !isRunning else { return }
+        isRunning = true
+        statusText = "Применение твиков..."
+        let tweakCfg = currentTweakConfig()
+
+        Task {
+            defer { isRunning = false }
+            let mask = await Task.detached(priority: .userInitiated) { () -> Int32 in
+                var info = sm_krw_info_t()
+                guard let backend = trollmine_f2_krw_backend(),
+                      let initFn = backend.pointee.initialize,
+                      initFn(&info) else {
+                    return -1
+                }
+                _ = trollmine_pe_escape_sandbox()
+                var applied: Int32 = 0
+                _ = trollmine_pe_run_springboard_stage(tweakCfg, &applied)
+                backend.pointee.teardown?()
+                return applied
+            }.value
+
+            if mask >= 0 {
+                stage = .ready
+                statusText = "Твики применены"
+            } else {
+                stage = .failed
+                statusText = "Не удалось применить твики"
             }
         }
     }

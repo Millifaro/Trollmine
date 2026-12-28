@@ -42,61 +42,17 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Package unsigned IPA
+      - name: Package IPA
         env:
           CONFIG: ${{ inputs.config || 'Release' }}
         run: |
           APP_PATH="build/DerivedData/Build/Products/${CONFIG}-iphoneos/Trollmine.app"
-          mkdir -p "$APP_PATH/Frameworks"
-          printf '__attribute__((constructor)) static void tm_test_init(void) {}\n' | xcrun --sdk iphoneos clang -arch arm64e -mios-version-min=16.0 -shared -x c - -o "$APP_PATH/Frameworks/test_tweak.dylib"
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/
-          (cd build && zip -qry Trollmine-unsigned.ipa Payload)
-
-      - name: Upload unsigned IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: Trollmine-unsigned-ipa
-          path: build/Trollmine-unsigned.ipa
-
-  sign-tweak:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download unsigned IPA
-        uses: actions/download-artifact@v4
-        with:
-          name: Trollmine-unsigned-ipa
-          path: /tmp/in
-
-      - name: Sign test_tweak.dylib with zsign
-        env:
-          P12_B64: ${{ secrets.P12_BASE64 }}
-          P12_PASS: ${{ secrets.P12_PASSWORD }}
-          PROV_B64: ${{ secrets.MOBILEPROVISION_BASE64 }}
-        run: |
-          mkdir -p /tmp/ipa_work
-          unzip -q /tmp/in/Trollmine-unsigned.ipa -d /tmp/ipa_work
-          if [ -n "$P12_B64" ] && [ -n "$PROV_B64" ]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq build-essential libssl-dev zip unzip
-            git clone --depth 1 https://github.com/zhlynn/zsign.git /tmp/zsign
-            make -C /tmp/zsign/build/linux -j4
-            mkdir -p /tmp/dummy/Payload/Dummy.app/Frameworks
-            cp /tmp/ipa_work/Payload/Trollmine.app/Trollmine /tmp/dummy/Payload/Dummy.app/Trollmine
-            cp /tmp/ipa_work/Payload/Trollmine.app/Info.plist /tmp/dummy/Payload/Dummy.app/Info.plist
-            cp /tmp/ipa_work/Payload/Trollmine.app/Frameworks/test_tweak.dylib /tmp/dummy/Payload/Dummy.app/Frameworks/test_tweak.dylib
-            (cd /tmp/dummy && zip -qry /tmp/dummy.ipa Payload)
-            echo "$P12_B64" | base64 -d > /tmp/cert.p12
-            echo "$PROV_B64" | base64 -d > /tmp/profile.mobileprovision
-            /tmp/zsign/bin/zsign -k /tmp/cert.p12 -p "$P12_PASS" -m /tmp/profile.mobileprovision -o /tmp/dummy_signed.ipa /tmp/dummy.ipa
-            rm -f /tmp/cert.p12 /tmp/profile.mobileprovision
-            unzip -p /tmp/dummy_signed.ipa Payload/Dummy.app/Frameworks/test_tweak.dylib > /tmp/ipa_work/Payload/Trollmine.app/Frameworks/test_tweak.dylib
-          fi
-          (cd /tmp/ipa_work && zip -qry /tmp/Trollmine.ipa Payload)
+          (cd build && zip -qry Trollmine.ipa Payload)
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
           name: Trollmine-ipa
-          path: /tmp/Trollmine.ipa
+          path: build/Trollmine.ipa
