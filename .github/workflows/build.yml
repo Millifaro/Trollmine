@@ -50,14 +50,19 @@ jobs:
           APP_PATH="build/DerivedData/Build/Products/${CONFIG}-iphoneos/Trollmine.app"
           printf '__attribute__((constructor)) static void tm_test_init(void) {}\n' | xcrun --sdk iphoneos clang -arch arm64e -mios-version-min=16.0 -shared -x c - -o "$APP_PATH/test_tweak.dylib"
           if [ -n "$P12_B64" ]; then
-            echo "$P12_B64" | base64 --decode > /tmp/cert.p12
+            python3 -c "import os, base64; open('/tmp/cert.p12', 'wb').write(base64.b64decode(os.environ['P12_B64']))"
             security create-keychain -p ci build.keychain
+            security list-keychains -d user -s build.keychain login.keychain
             security default-keychain -s build.keychain
             security unlock-keychain -p ci build.keychain
             security import /tmp/cert.p12 -k build.keychain -P "$P12_PASS" -T /usr/bin/codesign
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci build.keychain
-            IDENTITY=$(security find-identity -v -p codesigning build.keychain | grep -oE '"[^"]+"' | head -n1 | tr -d '"')
-            codesign --force --sign "$IDENTITY" --timestamp=none "$APP_PATH/test_tweak.dylib"
+            IDENTITY=$(security find-identity -p codesigning build.keychain | grep -Eo '[0-9A-F]{40}' | head -n1)
+            if [ -z "$IDENTITY" ]; then
+              security find-identity -p codesigning build.keychain
+              exit 1
+            fi
+            codesign --force --sign "$IDENTITY" --keychain build.keychain --timestamp=none "$APP_PATH/test_tweak.dylib"
             rm -f /tmp/cert.p12
           fi
           mkdir -p build/Payload
