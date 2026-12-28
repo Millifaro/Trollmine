@@ -34,7 +34,8 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq build-essential libssl-dev binutils zstd zip unzip
+          sudo apt-get install -y -qq build-essential libssl-dev binutils zstd zip unzip python3-pip
+          pip3 install --break-system-packages -q lief
 
       - name: Build zsign
         run: |
@@ -71,6 +72,15 @@ jobs:
             (cd /tmp/deps_zstd && ar x pkg.deb && tar -xf data.tar.*)
             ZSTD_DYLIB=$(find /tmp/deps_zstd -name "libzstd.1.dylib" | head -n1)
             cp -L "$ZSTD_DYLIB" /tmp/sileo_work/Payload/Sileo.app/Frameworks/libzstd.1.dylib
+            python3 - <<'PY'
+            import lief
+            p = "/tmp/sileo_work/Payload/Sileo.app/Sileo"
+            fat = lief.MachO.parse(p)
+            for b in fat:
+                b.add(lief.MachO.RPathCommand.create("@executable_path/Frameworks"))
+            fat.write(p)
+            PY
+            chmod +x /tmp/sileo_work/Payload/Sileo.app/Sileo
             cd /tmp/sileo_work
             zip -qry /tmp/sileo_raw.ipa Payload
           fi
