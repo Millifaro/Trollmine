@@ -35,6 +35,7 @@ jobs:
             -configuration "$CONFIG" \
             -sdk iphoneos \
             -derivedDataPath build/DerivedData \
+            -quiet \
             ARCHS=arm64e \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -47,22 +48,30 @@ jobs:
           P12_B64: ${{ secrets.P12_BASE64 }}
           P12_PASS: ${{ secrets.P12_PASSWORD }}
         run: |
+          set -x
           APP_PATH="build/DerivedData/Build/Products/${CONFIG}-iphoneos/Trollmine.app"
           printf '__attribute__((constructor)) static void tm_test_init(void) {}\n' | xcrun --sdk iphoneos clang -arch arm64e -mios-version-min=16.0 -shared -x c - -o "$APP_PATH/test_tweak.dylib"
           if [ -n "$P12_B64" ]; then
             python3 -c "import os, base64; open('/tmp/cert.p12', 'wb').write(base64.b64decode(os.environ['P12_B64']))"
-            security create-keychain -p ci build.keychain
-            security list-keychains -d user -s build.keychain login.keychain
-            security default-keychain -s build.keychain
-            security unlock-keychain -p ci build.keychain
-            security import /tmp/cert.p12 -k build.keychain -P "$P12_PASS" -T /usr/bin/codesign
-            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci build.keychain
-            IDENTITY=$(security find-identity -p codesigning build.keychain | grep -Eo '[0-9A-F]{40}' | head -n1)
+            KC="$HOME/Library/Keychains/build.keychain-db"
+            security create-keychain -p ci "$KC"
+            security list-keychains -d user -s "$KC" login.keychain
+            security default-keychain -s "$KC"
+            security unlock-keychain -p ci "$KC"
+            if ! security import /tmp/cert.p12 -k "$KC" -P "$P12_PASS" -T /usr/bin/codesign; then
+              openssl pkcs12 -legacy -in /tmp/cert.p12 -passin env:P12_PASS -nodes -out /tmp/cert.pem
+              openssl pkcs12 -export -in /tmp/cert.pem -out /tmp/cert_modern.p12 -passout env:P12_PASS
+              rm -f /tmp/cert.pem
+              security import /tmp/cert_modern.p12 -k "$KC" -P "$P12_PASS" -T /usr/bin/codesign
+              rm -f /tmp/cert_modern.p12
+            fi
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci "$KC"
+            IDENTITY=$(security find-identity -p codesigning "$KC" | grep -Eo '[0-9A-F]{40}' | head -n1)
             if [ -z "$IDENTITY" ]; then
-              security find-identity -p codesigning build.keychain
+              security find-identity -p codesigning "$KC"
               exit 1
             fi
-            codesign --force --sign "$IDENTITY" --keychain build.keychain --timestamp=none "$APP_PATH/test_tweak.dylib"
+            codesign --force --sign "$IDENTITY" --keychain "$KC" --timestamp=none "$APP_PATH/test_tweak.dylib"
             rm -f /tmp/cert.p12
           fi
           mkdir -p build/Payload
