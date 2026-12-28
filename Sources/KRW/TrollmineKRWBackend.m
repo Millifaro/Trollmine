@@ -1,9 +1,13 @@
 #import "TrollmineKRWBackend.h"
+#import "krw_bridge.h"
 #import "libkrw.h"
 #include <string.h>
 
+extern void offsets_apply_profile_layout(void);
+
 static bool f2_init(sm_krw_info_t *out_info) {
-    if (krw_init() != 0) {
+    offsets_apply_profile_layout();
+    if (ds_run() != 0) {
         return false;
     }
     const krw_ctx_t *ctx = krw_ctx();

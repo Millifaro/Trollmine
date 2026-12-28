@@ -1,4 +1,5 @@
 #import "offsets.h"
+#include "offsets_profile.h"
 #include <sys/sysctl.h>
 #include <mach/machine.h>
 
@@ -97,4 +98,18 @@ bool is_pac_supported(void) {
     size_t sz = sizeof(cpusubtype);
     if (sysctlbyname("hw.cpusubtype", &cpusubtype, &sz, NULL, 0) != 0) return false;
     return cpusubtype == CPU_SUBTYPE_ARM64E;
+}
+
+void offsets_apply_profile_layout(void) {
+    uint32_t bits = lara_profile_va_bits();
+    smr_base = 2;
+    t1sz_boot = (bits > 0 && bits < 64) ? (64 - bits) : 0;
+    if (bits == 42) {
+        VM_MIN_KERNEL_ADDRESS = 0xfffffe0000000000ULL;
+        VM_MAX_KERNEL_ADDRESS = 0xfffffe8000000000ULL;
+    } else {
+        VM_MIN_KERNEL_ADDRESS = 0xffffffdc00000000ULL;
+        VM_MAX_KERNEL_ADDRESS = 0xffffffffffffffffULL;
+    }
+    pac_mask = (t1sz_boot > 0 && t1sz_boot < 64) ? ~((1ULL << (64 - t1sz_boot)) - 1ULL) : 0;
 }
