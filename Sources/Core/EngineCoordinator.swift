@@ -58,23 +58,45 @@ final class EngineCoordinator: ObservableObject {
 
             stage = .profile
             log("Target: \(deviceInfo.machine) / \(deviceInfo.osBuild)")
-            guard await profileStore.prepareProfile(for: deviceInfo) else {
+            let profileOK = await profileStore.prepareProfile(for: deviceInfo) { [weak self] msg in
+                self?.log(msg)
+            }
+            guard profileOK else {
                 stage = .failed
-                log("No profile backend attached yet")
+                log("No signed profile for \(deviceInfo.machine) / \(deviceInfo.osBuild)")
                 return
             }
 
             stage = .kernelRW
-            log("Waiting for KRW backend...")
+            log("Initializing ANE F2 KRW backend...")
+            let krwResult = await Task.detached(priority: .userInitiated) { () -> (Bool, sm_krw_info_t, Bool, UInt32) in
+                var info = sm_krw_info_t()
+                guard let backend = trollmine_f2_krw_backend(),
+                      let initFn = backend.pointee.init,
+                      initFn(&info) else {
+                    return (false, info, false, 0)
+                }
+                var magic: UInt32 = 0
+                let hdrOK = trollmine_krw_verify_header(info.kernel_base, &magic)
+                return (true, info, hdrOK, magic)
+            }.value
+
+            guard krwResult.0 else {
+                stage = .failed
+                log("KRW initialization failed")
+                return
+            }
+            log(String(format: "KRW ready: kbase=0x%llx slide=0x%llx", krwResult.1.kernel_base, krwResult.1.kernel_slide))
+            log(String(format: "Kernel header magic=0x%08x (%@)", krwResult.3, krwResult.2 ? "OK" : "MISMATCH"))
 
             stage = .postExploit
-            log("Waiting for SBX / VFS / RemoteCall...")
+            log("Post-exploit layer pending (SBX / VFS / RemoteCall)")
 
             stage = .bootstrap
             _ = bootstrapManager.prepareEnvironment()
 
             stage = .ready
-            log("Pipeline complete")
+            log("Layer 1 complete")
         }
     }
 }

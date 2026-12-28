@@ -3,5 +3,7 @@
 
 #include "../Core/KernelRWProtocol.h"
 #include "../Core/PostExploitProtocol.h"
+#include "../KRW/offsets_profile.h"
+#include "../KRW/TrollmineKRWBackend.h"
 
 #endif /* Trollmine_Bridging_Header_h */
