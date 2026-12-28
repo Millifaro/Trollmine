@@ -25,7 +25,7 @@ final class ProfileStore {
         var errBuf = [CChar](repeating: 0, count: 256)
         let loadedCached = machine.withCString { mPtr in
             build.withCString { bPtr in
-                lara_profile_load_cached_signed(mPtr, bPtr, true, &errBuf, errBuf.count)
+                lara_profile_init(mPtr, bPtr)
             }
         }
         if loadedCached {
@@ -58,8 +58,16 @@ final class ProfileStore {
                         try? FileManager.default.createDirectory(at: cachedURL.deletingLastPathComponent(), withIntermediateDirectories: true)
                         try? data.write(to: cachedURL, options: .atomic)
                     }
-                    log("Fetched and verified profile from \(url.host ?? "remote")")
-                    return true
+                    let ready = machine.withCString { mPtr in
+                        build.withCString { bPtr in
+                            lara_profile_init(mPtr, bPtr)
+                        }
+                    }
+                    if ready {
+                        log("Fetched and verified profile from \(url.host ?? "remote")")
+                        return true
+                    }
+                    log("Profile invariants check failed")
                 } else {
                     log("Profile verify failed: \(String(cString: errBuf))")
                 }
