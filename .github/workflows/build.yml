@@ -47,7 +47,8 @@ jobs:
           CONFIG: ${{ inputs.config || 'Release' }}
         run: |
           APP_PATH="build/DerivedData/Build/Products/${CONFIG}-iphoneos/Trollmine.app"
-          printf '__attribute__((constructor)) static void tm_test_init(void) {}\n' | xcrun --sdk iphoneos clang -arch arm64e -mios-version-min=16.0 -shared -x c - -o "$APP_PATH/test_tweak.dylib"
+          mkdir -p "$APP_PATH/Frameworks"
+          printf '__attribute__((constructor)) static void tm_test_init(void) {}\n' | xcrun --sdk iphoneos clang -arch arm64e -mios-version-min=16.0 -shared -x c - -o "$APP_PATH/Frameworks/test_tweak.dylib"
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/
           (cd build && zip -qry Trollmine-unsigned.ipa Payload)
@@ -84,13 +85,13 @@ jobs:
             mkdir -p /tmp/dummy/Payload/Dummy.app/Frameworks
             cp /tmp/ipa_work/Payload/Trollmine.app/Trollmine /tmp/dummy/Payload/Dummy.app/Trollmine
             cp /tmp/ipa_work/Payload/Trollmine.app/Info.plist /tmp/dummy/Payload/Dummy.app/Info.plist
-            cp /tmp/ipa_work/Payload/Trollmine.app/test_tweak.dylib /tmp/dummy/Payload/Dummy.app/Frameworks/test_tweak.dylib
+            cp /tmp/ipa_work/Payload/Trollmine.app/Frameworks/test_tweak.dylib /tmp/dummy/Payload/Dummy.app/Frameworks/test_tweak.dylib
             (cd /tmp/dummy && zip -qry /tmp/dummy.ipa Payload)
             echo "$P12_B64" | base64 -d > /tmp/cert.p12
             echo "$PROV_B64" | base64 -d > /tmp/profile.mobileprovision
             /tmp/zsign/bin/zsign -k /tmp/cert.p12 -p "$P12_PASS" -m /tmp/profile.mobileprovision -o /tmp/dummy_signed.ipa /tmp/dummy.ipa
             rm -f /tmp/cert.p12 /tmp/profile.mobileprovision
-            unzip -p /tmp/dummy_signed.ipa Payload/Dummy.app/Frameworks/test_tweak.dylib > /tmp/ipa_work/Payload/Trollmine.app/test_tweak.dylib
+            unzip -p /tmp/dummy_signed.ipa Payload/Dummy.app/Frameworks/test_tweak.dylib > /tmp/ipa_work/Payload/Trollmine.app/Frameworks/test_tweak.dylib
           fi
           (cd /tmp/ipa_work && zip -qry /tmp/Trollmine.ipa Payload)
 

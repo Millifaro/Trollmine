@@ -108,18 +108,15 @@ final class EngineCoordinator: ObservableObject {
 
                 var sbDylibHandle: UInt64 = 0
                 var sbDylibErr = ""
-                if let bundled = Bundle.main.path(forResource: "test_tweak", ofType: "dylib") {
-                    let dstPath = "/var/mobile/Trollmine/jb/test_tweak.dylib"
-                    try? FileManager.default.removeItem(atPath: dstPath)
-                    try? FileManager.default.copyItem(atPath: bundled, toPath: dstPath)
-                    chmod(dstPath, 0o755)
+                let fwPath = (Bundle.main.bundlePath as NSString).appendingPathComponent("Frameworks/test_tweak.dylib")
+                if FileManager.default.fileExists(atPath: fwPath) {
                     var errBuf = [CChar](repeating: 0, count: 512)
-                    sbDylibHandle = dstPath.withCString { p in
+                    sbDylibHandle = fwPath.withCString { p in
                         trollmine_pe_test_sb_dlopen(p, &errBuf, errBuf.count)
                     }
                     sbDylibErr = String(cString: errBuf)
                 } else {
-                    sbDylibErr = "test_tweak.dylib missing in bundle"
+                    sbDylibErr = "Frameworks/test_tweak.dylib missing in bundle"
                 }
 
                 backend.pointee.teardown?()
