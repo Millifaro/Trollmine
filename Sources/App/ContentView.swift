@@ -90,6 +90,10 @@ struct ContentView: View {
                 withAnimation { isExpanded = true }
             }
             rowDivider
+            menuRow(icon: "arrow.down.app", title: "Установить Sileo", showChevron: false) {
+                coordinator.installSileo()
+            }
+            rowDivider
             menuRow(icon: "info.circle", title: "О проекте", showChevron: true) {
                 showCredits = true
             }

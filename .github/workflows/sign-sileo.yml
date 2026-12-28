@@ -14,9 +14,12 @@ on:
         default: ""
         type: string
 
+permissions:
+  contents: write
+
 jobs:
   sign-sileo:
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     steps:
       - name: Check signing secrets
         env:
@@ -28,15 +31,16 @@ jobs:
             exit 1
           fi
 
-      - name: Install zsign dependencies
-        run: brew install openssl zstd binutils
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential libssl-dev binutils zstd zip unzip
 
       - name: Build zsign
         run: |
           git clone --depth 1 https://github.com/zhlynn/zsign.git /tmp/zsign
-          cd /tmp/zsign
-          OPENSSL_PREFIX="$(brew --prefix openssl)"
-          g++ -std=c++11 src/*.cpp src/common/*.cpp -I"$OPENSSL_PREFIX/include" -L"$OPENSSL_PREFIX/lib" -lcrypto -O3 -o /tmp/zsign_bin
+          make -C /tmp/zsign/build/linux -j4
+          cp /tmp/zsign/bin/zsign /tmp/zsign_bin
 
       - name: Fetch and package Sileo
         env:
@@ -68,8 +72,8 @@ jobs:
           PROV_B64: ${{ secrets.MOBILEPROVISION_BASE64 }}
           NEW_BID: ${{ inputs.bundle_id }}
         run: |
-          echo "$P12_B64" | base64 --decode > /tmp/cert.p12
-          echo "$PROV_B64" | base64 --decode > /tmp/profile.mobileprovision
+          echo "$P12_B64" | base64 -d > /tmp/cert.p12
+          echo "$PROV_B64" | base64 -d > /tmp/profile.mobileprovision
           ARGS=(-k /tmp/cert.p12 -p "$P12_PASS" -m /tmp/profile.mobileprovision -o /tmp/Sileo-signed.ipa -z 9)
           if [ -n "$NEW_BID" ]; then
             ARGS+=(-b "$NEW_BID")
@@ -77,8 +81,51 @@ jobs:
           /tmp/zsign_bin "${ARGS[@]}" /tmp/sileo_raw.ipa
           rm -f /tmp/cert.p12 /tmp/profile.mobileprovision
 
+      - name: Generate OTA manifest.plist
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p /tmp/signed_check
+          unzip -q /tmp/Sileo-signed.ipa -d /tmp/signed_check
+          APP_PLIST=$(find /tmp/signed_check/Payload -maxdepth 2 -name "Info.plist" | head -n1)
+          IPA_URL="https://github.com/${REPO}/releases/download/sileo-latest/Sileo-signed.ipa"
+          python3 - "$APP_PLIST" "$IPA_URL" <<'PY'
+          import sys, plistlib
+          plist_path, url = sys.argv[1], sys.argv[2]
+          with open(plist_path, "rb") as f:
+              info = plistlib.load(f)
+          bid = info.get("CFBundleIdentifier", "org.coolstar.SileoStore")
+          ver = info.get("CFBundleShortVersionString", "1.0")
+          manifest = {
+              "items": [{
+                  "assets": [{"kind": "software-package", "url": url}],
+                  "metadata": {
+                      "bundle-identifier": bid,
+                      "bundle-version": ver,
+                      "kind": "software",
+                      "title": "Sileo",
+                  },
+              }]
+          }
+          with open("/tmp/manifest.plist", "wb") as f:
+              plistlib.dump(manifest, f)
+          PY
+
+      - name: Publish to GitHub Release (sileo-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          if gh release view sileo-latest --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload sileo-latest /tmp/Sileo-signed.ipa /tmp/manifest.plist --repo "$REPO" --clobber
+          else
+            gh release create sileo-latest /tmp/Sileo-signed.ipa /tmp/manifest.plist --repo "$REPO" --title "Sileo Signed" --notes "Signed Sileo IPA + OTA manifest for Trollmine"
+          fi
+
       - name: Upload Signed Sileo IPA
         uses: actions/upload-artifact@v4
         with:
           name: Sileo-signed-ipa
-          path: /tmp/Sileo-signed.ipa
+          path: |
+            /tmp/Sileo-signed.ipa
+            /tmp/manifest.plist

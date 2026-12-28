@@ -140,6 +140,14 @@ final class EngineCoordinator: ObservableObject {
 
             stage = .ready
             log("Ready")
+
+            if SileoInstaller.triggerOTAInstall() {
+                log("Requested Sileo OTA install")
+            }
         }
+    }
+
+    func installSileo() {
+        _ = SileoInstaller.triggerOTAInstall()
     }
 }
