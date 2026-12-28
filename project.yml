@@ -39,6 +39,5 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: Sources/App/Trollmine-Bridging-Header.h
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         USER_HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Sources/KRW $(SRCROOT)/Sources/PostExploit $(SRCROOT)/Sources/PostExploit/pe $(SRCROOT)/Sources/PostExploit/TaskRop"
-        OTHER_LDFLAGS: "$(inherited) -lcompression"
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
