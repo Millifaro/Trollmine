@@ -38,7 +38,7 @@ Trollmine_FILES := \
 
 Trollmine_FRAMEWORKS := UIKit Foundation CoreFoundation Security IOKit
 Trollmine_LIBRARIES := compression
-Trollmine_CFLAGS := -fobjc-arc -ISources/Core -ISources/KRW -ISources/PostExploit -ISources/PostExploit/pe -ISources/PostExploit/TaskRop -Wno-deprecated-declarations -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable -Wno-format -Wno-error
+Trollmine_CFLAGS := -fobjc-arc -ISources/Core -ISources/KRW -ISources/PostExploit -ISources/PostExploit/pe -ISources/PostExploit/TaskRop -Wno-deprecated-declarations -Wno-unused-function -Wno-unused-variable -Wno-format -Wno-error
 Trollmine_RESOURCE_DIRS := TheosResources
 
 include $(THEOS_MAKE_PATH)/application.mk
