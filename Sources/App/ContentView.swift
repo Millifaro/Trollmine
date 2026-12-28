@@ -333,28 +333,14 @@ struct ContentView: View {
         VStack(spacing: 14) {
             ScrollView {
                 VStack(spacing: 0) {
-                    Toggle(isOn: Binding(
-                        get: { coordinator.gravitonArmed },
-                        set: { coordinator.setGravitonArmed($0) }
-                    )) {
-                        HStack(spacing: 14) {
-                            Image(systemName: "iphone.radiowaves.left.and.right")
-                                .font(.system(size: 17, weight: .medium))
-                                .foregroundColor(.white.opacity(0.92))
-                                .frame(width: 24)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Graviton (Shake & Tilt)")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundColor(.white)
-                                Text(coordinator.gravitonActive ? "Active — tilt to move icons" : (coordinator.gravitonArmed ? "Armed — shake to drop icons" : "Shake to drop, tilt to roll"))
-                                    .font(.system(size: 11, weight: .regular))
-                                    .foregroundColor(.white.opacity(0.58))
-                            }
-                        }
-                    }
-                    .tint(TrollmineTheme.accentBlue)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
+                    tweakToggleRow(
+                        icon: "iphone.radiowaves.left.and.right",
+                        title: "Graviton",
+                        isOn: Binding(
+                            get: { coordinator.gravitonArmed },
+                            set: { coordinator.setGravitonArmed($0) }
+                        )
+                    )
                     rowDivider
                     tweakToggleRow(icon: "dock.rectangle", title: "5 Icon Dock", isOn: $coordinator.tweakFiveIconDock)
                     rowDivider
@@ -378,40 +364,6 @@ struct ContentView: View {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .stroke(TrollmineTheme.cardStroke, lineWidth: 0.75)
                 )
-            }
-
-            if coordinator.gravitonArmed {
-                HStack(spacing: 12) {
-                    Button {
-                        coordinator.triggerGravitonStart(withShake: true)
-                    } label: {
-                        Text(coordinator.gravitonActive ? "Shake Icons" : "Drop Now")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(TrollmineTheme.accentBlue.opacity(0.4))
-                            )
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        coordinator.stopGraviton()
-                    } label: {
-                        Text("Reset Icons")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Color.white.opacity(0.14))
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
             }
 
             Text(coordinator.needsRespringToDisable ? "Respring required to disable active tweaks" : coordinator.statusText)

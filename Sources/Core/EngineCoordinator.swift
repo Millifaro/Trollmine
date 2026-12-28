@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import UIKit
 import CoreMotion
+import AVFoundation
 
 enum PipelineStage: String {
     case idle = "Idle"
@@ -70,7 +71,14 @@ final class EngineCoordinator: ObservableObject {
 
     private let profileStore = ProfileStore()
     private let motionManager = CMMotionManager()
+    private let motionQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "trollmine.motion"
+        q.maxConcurrentOperationCount = 1
+        return q
+    }()
     private let gravityQueue = DispatchQueue(label: "trollmine.gravity", qos: .userInitiated)
+    private var silentEngine: AVAudioEngine?
     private var gravityKrwActive = false
     private var gravityStarting = false
     private var lastShakeTime: TimeInterval = 0
@@ -291,7 +299,9 @@ final class EngineCoordinator: ObservableObject {
     private func armGraviton() {
         guard !gravitonArmed else { return }
         gravitonArmed = true
-        statusText = "Graviton armed — shake phone!"
+        statusText = "Graviton enabled"
+
+        startSilentBackgroundAudio()
 
         if bgTaskId == .invalid {
             bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "TrollmineGraviton") { [weak self] in
@@ -305,34 +315,40 @@ final class EngineCoordinator: ObservableObject {
             statusText = "Motion sensor unavailable"
             return
         }
-        motionManager.deviceMotionUpdateInterval = 1.0 / 20.0
-        motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
-            guard let self, let motion, self.gravitonArmed else { return }
+        motionManager.deviceMotionUpdateInterval = 1.0 / 25.0
+        motionManager.startDeviceMotionUpdates(to: motionQueue) { [weak self] motion, _ in
+            guard let self, let motion else { return }
             let now = CACurrentMediaTime()
 
             let acc = motion.userAcceleration
             let accelMag = sqrt(acc.x * acc.x + acc.y * acc.y + acc.z * acc.z)
-            if accelMag > 1.35 && (now - self.lastShakeTime) > 0.65 {
+            if accelMag > 0.85 && (now - self.lastShakeTime) > 0.55 {
                 self.lastShakeTime = now
-                if !self.gravitonActive {
-                    self.triggerGravitonStart(withShake: true)
-                } else {
-                    self.gravityQueue.async {
-                        _ = trollmine_gravity_shake(0.65)
+                Task { @MainActor in
+                    guard self.gravitonArmed else { return }
+                    if !self.gravitonActive {
+                        self.triggerGravitonStart(withShake: true)
+                    } else {
+                        self.gravityQueue.async {
+                            _ = trollmine_gravity_shake(0.45)
+                        }
                     }
                 }
                 return
             }
 
-            if self.gravitonActive && (now - self.lastTiltUpdate) >= 0.08 {
-                self.lastTiltUpdate = now
+            if (now - self.lastTiltUpdate) >= 0.07 {
                 let g = motion.gravity
                 let planar = sqrt(g.x * g.x + g.y * g.y)
                 if planar > 0.08 {
+                    self.lastTiltUpdate = now
                     let angle = atan2(-g.y, g.x)
                     let mag = min(1.8, max(0.35, planar * 1.15))
-                    self.gravityQueue.async {
-                        _ = trollmine_gravity_update(angle, mag)
+                    Task { @MainActor in
+                        guard self.gravitonArmed, self.gravitonActive else { return }
+                        self.gravityQueue.async {
+                            _ = trollmine_gravity_update(angle, mag)
+                        }
                     }
                 }
             }
@@ -361,24 +377,26 @@ final class EngineCoordinator: ObservableObject {
                 self.gravityKrwActive = true
             }
 
-            let ok = trollmine_gravity_start(true, true, 1.0, 0.35, 0.12)
+            // include_dock = false so Dock icons stay in place
+            let ok = trollmine_gravity_start(false, true, 1.0, 0.42, 0.12)
             if ok && withShake {
-                _ = trollmine_gravity_shake(0.65)
+                _ = trollmine_gravity_shake(0.45)
             }
             DispatchQueue.main.async {
                 self.gravityStarting = false
                 self.gravitonActive = ok
-                self.statusText = ok ? "Graviton active — tilt & shake!" : "Graviton failed to start"
+                self.statusText = ok ? "Graviton active" : "Graviton failed to start"
             }
         }
     }
 
     func stopGraviton() {
         motionManager.stopDeviceMotionUpdates()
+        stopSilentBackgroundAudio()
         gravitonArmed = false
         let wasActive = gravitonActive
         gravitonActive = false
-        statusText = "Stopping Graviton..."
+        statusText = "Graviton stopped"
 
         gravityQueue.async { [weak self] in
             guard let self else { return }
@@ -391,9 +409,37 @@ final class EngineCoordinator: ObservableObject {
             }
             DispatchQueue.main.async {
                 self.endBgTask()
-                self.statusText = "Graviton stopped"
             }
         }
+    }
+
+    private func startSilentBackgroundAudio() {
+        guard silentEngine == nil else { return }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, options: [.mixWithOthers])
+            try session.setActive(true)
+            let engine = AVAudioEngine()
+            let player = AVAudioPlayerNode()
+            engine.attach(player)
+            let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+            engine.connect(player, to: engine.mainMixerNode, format: format)
+            engine.mainMixerNode.outputVolume = 0
+            let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4410)!
+            buf.frameLength = 4410
+            try engine.start()
+            player.scheduleBuffer(buf, at: nil, options: .loops)
+            player.play()
+            silentEngine = engine
+        } catch {
+            // Fall back to standard background task window if audio session fails
+        }
+    }
+
+    private func stopSilentBackgroundAudio() {
+        silentEngine?.stop()
+        silentEngine = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     private func endBgTask() {
