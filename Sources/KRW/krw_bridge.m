@@ -27,6 +27,7 @@
 #include <sys/sysctl.h>
 #include <signal.h>
 #include <sys/socket.h>
+#include <sys/mman.h>
 #include <netinet/in.h>
 #include <netinet/icmp6.h>
 #include <mach/mach.h>
