@@ -6,7 +6,7 @@ struct BootstrapResult {
 }
 
 final class BootstrapManager {
-    let rootlessPath = "/var/jb"
+    let rootlessPath = "/var/mobile/Trollmine/jb"
 
     func stageEnvironment() -> BootstrapResult {
         let fm = FileManager.default

@@ -135,7 +135,8 @@ final class EngineCoordinator: ObservableObject {
             } else if runResult.8 == -10 {
                 log("amfid not running yet")
             } else {
-                log("amfid RemoteCall FAILED (code \(runResult.8))")
+                let err = trollmine_pe_last_error().map { String(cString: $0) } ?? ""
+                log("amfid RemoteCall FAILED (\(runResult.8): \(err))")
             }
             if runResult.7 != 0 {
                 log(String(format: "Applied SpringBoard tweaks mask=0x%x", runResult.7))
