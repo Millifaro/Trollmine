@@ -84,12 +84,12 @@ final class EngineCoordinator: ObservableObject {
 
             stage = .kernelRW
             log("Initializing ANE F2 KRW backend...")
-            let runResult = await Task.detached(priority: .userInitiated) { () -> (Bool, sm_krw_info_t, Bool, UInt32, Bool, Bool, Int32, Int32, BootstrapResult?) in
+            let runResult = await Task.detached(priority: .userInitiated) { () -> (Bool, sm_krw_info_t, Bool, UInt32, Bool, Bool, Int32, Int32, BootstrapResult?, UInt64, String) in
                 var info = sm_krw_info_t()
                 guard let backend = trollmine_f2_krw_backend(),
                       let initFn = backend.pointee.initialize,
                       initFn(&info) else {
-                    return (false, info, false, 0, false, false, -1, 0, nil)
+                    return (false, info, false, 0, false, false, -1, 0, nil, 0, "")
                 }
                 var magic: UInt32 = 0
                 let hdrOK = trollmine_krw_verify_header(info.kernel_base, &magic)
@@ -99,14 +99,31 @@ final class EngineCoordinator: ObservableObject {
                 if respringOnly {
                     _ = trollmine_pe_respring()
                     backend.pointee.teardown?()
-                    return (true, info, hdrOK, magic, sbxOK, vfsOK, 0, 0, nil)
+                    return (true, info, hdrOK, magic, sbxOK, vfsOK, 0, 0, nil, 0, "")
                 }
 
                 let boot = BootstrapManager().stageEnvironment()
                 var appliedMask: Int32 = 0
                 let sbPid = trollmine_pe_run_springboard_stage(tweakCfg, &appliedMask)
+
+                var sbDylibHandle: UInt64 = 0
+                var sbDylibErr = ""
+                if let bundled = Bundle.main.path(forResource: "test_tweak", ofType: "dylib") {
+                    let dstPath = "/var/mobile/Trollmine/jb/test_tweak.dylib"
+                    try? FileManager.default.removeItem(atPath: dstPath)
+                    try? FileManager.default.copyItem(atPath: bundled, toPath: dstPath)
+                    chmod(dstPath, 0o755)
+                    var errBuf = [CChar](repeating: 0, count: 512)
+                    sbDylibHandle = dstPath.withCString { p in
+                        trollmine_pe_test_sb_dlopen(p, &errBuf, errBuf.count)
+                    }
+                    sbDylibErr = String(cString: errBuf)
+                } else {
+                    sbDylibErr = "test_tweak.dylib missing in bundle"
+                }
+
                 backend.pointee.teardown?()
-                return (true, info, hdrOK, magic, sbxOK, vfsOK, sbPid, appliedMask, boot)
+                return (true, info, hdrOK, magic, sbxOK, vfsOK, sbPid, appliedMask, boot, sbDylibHandle, sbDylibErr)
             }.value
 
             guard runResult.0 else {
@@ -136,6 +153,11 @@ final class EngineCoordinator: ObservableObject {
             stage = .bootstrap
             if let boot = runResult.8 {
                 log(boot.summary)
+            }
+            if runResult.9 != 0 {
+                log(String(format: "SB dlopen OK: handle=0x%llx", runResult.9))
+            } else {
+                log("SB dlopen FAILED: \(runResult.10)")
             }
 
             stage = .ready
