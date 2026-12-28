@@ -1,4 +1,6 @@
 #import "offsets.h"
+#include <sys/sysctl.h>
+#include <mach/machine.h>
 
 uint32_t off_inpcb_inp_list_le_next = 0;
 uint32_t off_inpcb_inp_pcbinfo = 0;
@@ -89,3 +91,10 @@ uint64_t t1sz_boot = 0;
 uint64_t VM_MIN_KERNEL_ADDRESS = 0xfffffff000000000ULL;
 uint64_t VM_MAX_KERNEL_ADDRESS = 0xffffffffffffffffULL;
 uint64_t pac_mask = 0;
+
+bool is_pac_supported(void) {
+    cpu_subtype_t cpusubtype = 0;
+    size_t sz = sizeof(cpusubtype);
+    if (sysctlbyname("hw.cpusubtype", &cpusubtype, &sz, NULL, 0) != 0) return false;
+    return cpusubtype == CPU_SUBTYPE_ARM64E;
+}
