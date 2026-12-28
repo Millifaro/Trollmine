@@ -35,12 +35,26 @@ struct DeviceInfo {
     }
 }
 
+enum StepState: Equatable {
+    case active
+    case done
+    case failed
+}
+
+struct ProgressStep: Identifiable, Equatable {
+    let id = UUID()
+    let title: String
+    var state: StepState
+}
+
 @MainActor
 final class EngineCoordinator: ObservableObject {
     @Published var stage: PipelineStage = .idle
     @Published var isRunning = false
     @Published var isJailbroken = false
-    @Published var statusText = "Готов к запуску"
+    @Published var statusText = "Ready to jailbreak"
+    @Published var steps: [ProgressStep] = []
+    @Published var appliedMask: Int32 = 0
     @Published var logs: [String] = []
 
     @AppStorage("tweak.fiveIconDock") var tweakFiveIconDock = false
@@ -53,8 +67,35 @@ final class EngineCoordinator: ObservableObject {
 
     private let profileStore = ProfileStore()
 
+    var desiredMask: Int32 {
+        var m: Int32 = 0
+        if tweakFiveIconDock { m |= (1 << 0) }
+        if tweakHideLabels { m |= (1 << 1) }
+        if tweakGridSwitcher { m |= (1 << 2) }
+        if tweakFloatingDock { m |= (1 << 3) }
+        if tweakDebugOverlay { m |= (1 << 4) }
+        return m
+    }
+
+    var needsRespringToDisable: Bool {
+        (appliedMask & ~desiredMask) != 0
+    }
+
     func log(_ message: String) {
         logs.append("[\(stage.rawValue)] \(message)")
+    }
+
+    private func beginStep(_ title: String) {
+        if let lastIdx = steps.indices.last, steps[lastIdx].state == .active {
+            steps[lastIdx].state = .done
+        }
+        steps.append(ProgressStep(title: title, state: .active))
+    }
+
+    private func finishAllSteps(success: Bool) {
+        if let lastIdx = steps.indices.last, steps[lastIdx].state == .active {
+            steps[lastIdx].state = success ? .done : .failed
+        }
     }
 
     private func currentTweakConfig() -> trollmine_tweak_config_t {
@@ -71,7 +112,8 @@ final class EngineCoordinator: ObservableObject {
         guard !isRunning else { return }
         isRunning = true
         logs.removeAll()
-        statusText = "Подготовка профиля..."
+        steps.removeAll()
+        statusText = respringOnly ? "Restarting SpringBoard..." : "Preparing Profile"
 
         let tweakCfg = currentTweakConfig()
 
@@ -79,82 +121,100 @@ final class EngineCoordinator: ObservableObject {
             defer { isRunning = false }
 
             stage = .profile
+            beginStep("Preparing Profile")
             log("Target: \(deviceInfo.machine) / \(deviceInfo.osBuild)")
             let profileOK = await profileStore.prepareProfile(for: deviceInfo) { [weak self] msg in
                 self?.log(msg)
             }
             guard profileOK else {
                 stage = .failed
-                statusText = "Профиль для \(deviceInfo.machine) не найден"
+                statusText = "No signed profile for \(deviceInfo.machine)"
+                finishAllSteps(success: false)
                 log("No signed profile for \(deviceInfo.machine) / \(deviceInfo.osBuild)")
                 return
             }
 
             stage = .kernelRW
-            statusText = "Инициализация ядра..."
+            beginStep("Exploiting Kernel (ANE F2)")
+            statusText = "Exploiting Kernel (ANE F2)"
             log("Initializing ANE F2 KRW backend...")
-            let runResult = await Task.detached(priority: .userInitiated) { () -> (Bool, sm_krw_info_t, Bool, UInt32, Bool, Bool, Int32, Int32, BootstrapResult?) in
+            let krwInit = await Task.detached(priority: .userInitiated) { () -> (Bool, sm_krw_info_t, Bool, UInt32) in
                 var info = sm_krw_info_t()
                 guard let backend = trollmine_f2_krw_backend(),
                       let initFn = backend.pointee.initialize,
                       initFn(&info) else {
-                    return (false, info, false, 0, false, false, -1, 0, nil)
+                    return (false, info, false, 0)
                 }
                 var magic: UInt32 = 0
                 let hdrOK = trollmine_krw_verify_header(info.kernel_base, &magic)
-                let sbxOK = trollmine_pe_escape_sandbox()
-                let vfsOK = trollmine_pe_init_vfs()
-
-                if respringOnly {
-                    _ = trollmine_pe_respring()
-                    backend.pointee.teardown?()
-                    return (true, info, hdrOK, magic, sbxOK, vfsOK, 0, 0, nil)
-                }
-
-                let boot = BootstrapManager().stageEnvironment()
-                var appliedMask: Int32 = 0
-                let sbPid = trollmine_pe_run_springboard_stage(tweakCfg, &appliedMask)
-
-                backend.pointee.teardown?()
-                return (true, info, hdrOK, magic, sbxOK, vfsOK, sbPid, appliedMask, boot)
+                return (true, info, hdrOK, magic)
             }.value
 
-            guard runResult.0 else {
+            guard krwInit.0 else {
                 stage = .failed
                 let rc = trollmine_krw_last_error()
-                statusText = "Ошибка ядра (код \(rc))"
+                statusText = "Kernel exploit failed (code \(rc))"
+                finishAllSteps(success: false)
                 log("KRW initialization failed (ds_run rc=\(rc))")
                 return
             }
-            log(String(format: "KRW ready: kbase=0x%llx slide=0x%llx", runResult.1.kernel_base, runResult.1.kernel_slide))
-            log(String(format: "Kernel header magic=0x%08x (%@)", runResult.3, runResult.2 ? "OK" : "MISMATCH"))
+            log(String(format: "KRW ready: kbase=0x%llx slide=0x%llx", krwInit.1.kernel_base, krwInit.1.kernel_slide))
+            log(String(format: "Kernel header magic=0x%08x (%@)", krwInit.3, krwInit.2 ? "OK" : "MISMATCH"))
 
             stage = .postExploit
-            statusText = "Обход песочницы..."
-            log("SBX escape: \(runResult.4 ? "OK" : "FAILED")")
-            log("VFS init: \(runResult.5 ? "OK" : "FAILED")")
+            beginStep("Escaping Sandbox")
+            statusText = "Escaping Sandbox"
+            let sbxOK = await Task.detached(priority: .userInitiated) {
+                trollmine_pe_escape_sandbox()
+            }.value
+            log("SBX escape: \(sbxOK ? "OK" : "FAILED")")
+
+            beginStep("Initializing VFS")
+            statusText = "Initializing VFS"
+            let vfsOK = await Task.detached(priority: .userInitiated) {
+                trollmine_pe_init_vfs()
+            }.value
+            log("VFS init: \(vfsOK ? "OK" : "FAILED")")
 
             if respringOnly {
+                beginStep("Restarting SpringBoard")
+                statusText = "Restarting SpringBoard"
+                await Task.detached(priority: .userInitiated) {
+                    _ = trollmine_pe_respring()
+                    trollmine_f2_krw_backend()?.pointee.teardown?()
+                }.value
+                appliedMask = 0
                 stage = .ready
-                statusText = "SpringBoard перезапущен"
+                statusText = "SpringBoard restarted"
+                finishAllSteps(success: true)
                 log("SpringBoard respring triggered")
                 return
             }
 
-            log(runResult.6 > 0 ? "SpringBoard RemoteCall getpid=\(runResult.6) (OK)" : "SpringBoard RemoteCall FAILED (code \(runResult.6))")
-            if runResult.7 != 0 {
-                log(String(format: "Applied SpringBoard tweaks mask=0x%x", runResult.7))
-            }
-
             stage = .bootstrap
-            statusText = "Подготовка окружения..."
-            if let boot = runResult.8 {
-                log(boot.summary)
-            }
+            beginStep("Staging Bootstrap")
+            statusText = "Staging Bootstrap"
+            let boot = await Task.detached(priority: .userInitiated) {
+                BootstrapManager().stageEnvironment()
+            }.value
+            log(boot.summary)
+
+            beginStep("Initializing SpringBoard")
+            statusText = "Initializing SpringBoard"
+            let sbResult = await Task.detached(priority: .userInitiated) { () -> (Int32, Int32) in
+                var mask: Int32 = 0
+                let pid = trollmine_pe_run_springboard_stage(tweakCfg, &mask)
+                trollmine_f2_krw_backend()?.pointee.teardown?()
+                return (pid, mask)
+            }.value
+
+            appliedMask = sbResult.1
+            log(sbResult.0 > 0 ? "SpringBoard RemoteCall getpid=\(sbResult.0) (OK)" : "SpringBoard RemoteCall FAILED (code \(sbResult.0))")
 
             stage = .ready
             isJailbroken = true
-            statusText = "Готово"
+            statusText = "Done"
+            finishAllSteps(success: true)
             log("Ready")
         }
     }
@@ -162,7 +222,7 @@ final class EngineCoordinator: ObservableObject {
     func applyTweaks() {
         guard !isRunning else { return }
         isRunning = true
-        statusText = "Применение твиков..."
+        statusText = "Applying tweaks..."
         let tweakCfg = currentTweakConfig()
 
         Task {
@@ -182,11 +242,12 @@ final class EngineCoordinator: ObservableObject {
             }.value
 
             if mask >= 0 {
+                appliedMask |= mask
                 stage = .ready
-                statusText = "Твики применены"
+                statusText = needsRespringToDisable ? "Respring required to disable" : "Tweaks applied"
             } else {
                 stage = .failed
-                statusText = "Не удалось применить твики"
+                statusText = "Failed to apply tweaks"
             }
         }
     }

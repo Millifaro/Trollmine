@@ -8,8 +8,8 @@ private enum TrollmineTheme {
 }
 
 private enum TrollmineTab: String, CaseIterable {
-    case home = "Главная"
-    case tweaks = "Твики"
+    case home = "Home"
+    case tweaks = "Tweaks"
 }
 
 struct ContentView: View {
@@ -132,29 +132,26 @@ struct ContentView: View {
             Text("iOS \(iosVersion) (\(coordinator.deviceInfo.osBuild)) • \(coordinator.deviceInfo.machine)")
                 .font(.system(size: 14, weight: .medium))
                 .foregroundColor(.white.opacity(0.82))
-            Text("ANE F2 • v0.1.0")
-                .font(.system(size: 13, weight: .regular))
-                .foregroundColor(.white.opacity(0.62))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var actionMenuCard: some View {
         VStack(spacing: 0) {
-            menuRow(icon: "gearshape", title: "Настройки", showChevron: true) {
+            menuRow(icon: "gearshape", title: "Settings", showChevron: true) {
                 showSettings = true
             }
             rowDivider
-            menuRow(icon: "arrow.clockwise", title: "Перезапустить SpringBoard", showChevron: false) {
+            menuRow(icon: "arrow.clockwise", title: "Restart SpringBoard", showChevron: false) {
                 withAnimation { isExpanded = true }
                 coordinator.runPipeline(respringOnly: true)
             }
             rowDivider
-            menuRow(icon: "arrow.down.app", title: "Установить Sileo", showChevron: false) {
+            menuRow(icon: "arrow.down.app", title: "Install Sileo", showChevron: false) {
                 coordinator.installSileo()
             }
             rowDivider
-            menuRow(icon: "info.circle", title: "О проекте", showChevron: true) {
+            menuRow(icon: "info.circle", title: "Credits", showChevron: true) {
                 showCredits = true
             }
         }
@@ -212,7 +209,7 @@ struct ContentView: View {
             HStack(spacing: 10) {
                 Image(systemName: "bolt.fill")
                     .font(.system(size: 17, weight: .semibold))
-                Text(coordinator.isRunning ? "Выполняется..." : (coordinator.isJailbroken ? "Перезапустить Trollmine" : "Запустить Trollmine"))
+                Text(coordinator.isRunning ? "Jailbreaking..." : (coordinator.isJailbroken ? "Jailbroken" : "Jailbreak"))
                     .font(.system(size: 18, weight: .semibold))
             }
             .foregroundColor(.white)
@@ -236,53 +233,64 @@ struct ContentView: View {
     }
 
     private var dopamineProgressPanel: some View {
-        VStack(spacing: 20) {
-            HStack {
-                Spacer()
-                if !coordinator.isRunning {
-                    Button {
-                        withAnimation { isExpanded = false }
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 22))
-                            .foregroundColor(.white.opacity(0.65))
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                HStack(spacing: 8) {
+                    Image(systemName: coordinator.stage == .failed ? "xmark" : "chevron.left.forwardslash.chevron.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.85))
+                    Text(coordinator.isRunning ? "Jailbreaking" : (coordinator.stage == .failed ? "Failed" : "Done"))
+                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .foregroundColor(.white)
+                }
+                HStack {
+                    Spacer()
+                    if !coordinator.isRunning {
+                        Button {
+                            withAnimation { isExpanded = false }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 20))
+                                .foregroundColor(.white.opacity(0.6))
+                        }
                     }
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.top, 18)
+            .padding(.top, 20)
 
-            Spacer(minLength: 10)
+            Spacer(minLength: 16)
 
-            VStack(spacing: 16) {
-                if coordinator.isRunning {
-                    ProgressView()
-                        .scaleEffect(1.35)
-                        .tint(.white)
-                        .frame(width: 44, height: 44)
-                } else {
-                    Image(systemName: coordinator.stage == .failed ? "xmark.circle.fill" : "checkmark.circle.fill")
-                        .font(.system(size: 42, weight: .semibold))
-                        .foregroundColor(coordinator.stage == .failed ? .red : TrollmineTheme.accentBlue)
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(coordinator.steps) { step in
+                    HStack(spacing: 14) {
+                        Group {
+                            switch step.state {
+                            case .active:
+                                ProgressView()
+                                    .scaleEffect(0.85)
+                                    .tint(.white)
+                            case .done:
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.62))
+                            case .failed:
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundColor(.red)
+                            }
+                        }
+                        .frame(width: 22, height: 22)
+
+                        Text(step.title)
+                            .font(.system(size: step.state == .active ? 16 : 15, weight: step.state == .active ? .semibold : .regular))
+                            .foregroundColor(step.state == .failed ? .red : .white.opacity(step.state == .active ? 0.98 : 0.62))
+                    }
                 }
-
-                Text(coordinator.statusText)
-                    .font(.system(size: 20, weight: .semibold, design: .rounded))
-                    .foregroundColor(.white)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
-                    .animation(.easeInOut(duration: 0.2), value: coordinator.statusText)
             }
-
-            HStack(spacing: 8) {
-                stepDot(active: stageIndex >= 1, label: "Профиль")
-                stepDot(active: stageIndex >= 2, label: "Ядро")
-                stepDot(active: stageIndex >= 3, label: "Система")
-                stepDot(active: stageIndex >= 4, label: "Готово")
-            }
-            .padding(.top, 6)
-
-            Spacer(minLength: 12)
+            .padding(.horizontal, 24)
+            .padding(.bottom, coordinator.isJailbroken && !coordinator.isRunning ? 16 : 26)
+            .animation(.easeInOut(duration: 0.2), value: coordinator.steps)
 
             if coordinator.isJailbroken && !coordinator.isRunning {
                 Button {
@@ -290,7 +298,7 @@ struct ContentView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "slider.horizontal.3")
-                        Text("Открыть твики")
+                        Text("Open Tweaks")
                             .font(.system(size: 16, weight: .semibold))
                     }
                     .foregroundColor(.white)
@@ -310,7 +318,7 @@ struct ContentView: View {
                 .padding(.bottom, 20)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(.ultraThinMaterial)
@@ -325,39 +333,17 @@ struct ContentView: View {
         )
     }
 
-    private var stageIndex: Int {
-        switch coordinator.stage {
-        case .idle: return 0
-        case .profile: return 1
-        case .kernelRW: return 2
-        case .postExploit, .bootstrap: return 3
-        case .ready: return 4
-        case .failed: return 0
-        }
-    }
-
-    private func stepDot(active: Bool, label: String) -> some View {
-        VStack(spacing: 6) {
-            Capsule()
-                .fill(active ? TrollmineTheme.accentBlue : Color.white.opacity(0.18))
-                .frame(width: 44, height: 5)
-            Text(label)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(.white.opacity(active ? 0.92 : 0.45))
-        }
-    }
-
     private var tweaksTabView: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             ScrollView {
                 VStack(spacing: 0) {
-                    tweakToggleRow(icon: "dock.rectangle", title: "5 иконок в доке", isOn: $coordinator.tweakFiveIconDock)
+                    tweakToggleRow(icon: "dock.rectangle", title: "5 Icon Dock", isOn: $coordinator.tweakFiveIconDock)
                     rowDivider
-                    tweakToggleRow(icon: "textformat", title: "Скрыть подписи иконок", isOn: $coordinator.tweakHideLabels)
+                    tweakToggleRow(icon: "textformat", title: "Hide Icon Labels", isOn: $coordinator.tweakHideLabels)
                     rowDivider
-                    tweakToggleRow(icon: "square.grid.2x2", title: "Сетка App Switcher", isOn: $coordinator.tweakGridSwitcher)
+                    tweakToggleRow(icon: "square.grid.2x2", title: "Grid App Switcher", isOn: $coordinator.tweakGridSwitcher)
                     rowDivider
-                    tweakToggleRow(icon: "rectangle.bottomthird.inset.filled", title: "Плавающий док", isOn: $coordinator.tweakFloatingDock)
+                    tweakToggleRow(icon: "rectangle.bottomthird.inset.filled", title: "Floating Dock", isOn: $coordinator.tweakFloatingDock)
                     rowDivider
                     tweakToggleRow(icon: "ladybug", title: "Debug Overlay", isOn: $coordinator.tweakDebugOverlay)
                 }
@@ -375,17 +361,15 @@ struct ContentView: View {
                 )
             }
 
-            if !coordinator.statusText.isEmpty {
-                Text(coordinator.statusText)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(.white.opacity(0.72))
-            }
+            Text(coordinator.needsRespringToDisable ? "Respring required to disable active tweaks" : coordinator.statusText)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(coordinator.needsRespringToDisable ? Color.yellow.opacity(0.88) : .white.opacity(0.72))
 
             HStack(spacing: 12) {
                 Button {
                     coordinator.applyTweaks()
                 } label: {
-                    Text(coordinator.isRunning ? "Применение..." : "Применить")
+                    Text(coordinator.isRunning ? "Applying..." : "Apply")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
@@ -405,7 +389,7 @@ struct ContentView: View {
                 Button {
                     coordinator.runPipeline(respringOnly: true)
                 } label: {
-                    Text("Респринг")
+                    Text("Respring")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
@@ -415,7 +399,7 @@ struct ContentView: View {
                                 .fill(.ultraThinMaterial)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .fill(TrollmineTheme.menuTint)
+                                        .fill(coordinator.needsRespringToDisable ? TrollmineTheme.accentBlue.opacity(0.35) : TrollmineTheme.menuTint)
                                 )
                         )
                         .overlay(
@@ -450,27 +434,27 @@ struct ContentView: View {
     private var settingsSheet: some View {
         NavigationStack {
             List {
-                Section("Устройство") {
-                    LabeledContent("Модель", value: coordinator.deviceInfo.machine)
-                    LabeledContent("Сборка", value: coordinator.deviceInfo.osBuild)
+                Section("Device") {
+                    LabeledContent("Model", value: coordinator.deviceInfo.machine)
+                    LabeledContent("Build", value: coordinator.deviceInfo.osBuild)
                     LabeledContent("iOS", value: iosVersion)
                 }
-                Section("Твики SpringBoard") {
-                    Toggle("5 иконок в доке", isOn: $coordinator.tweakFiveIconDock)
-                    Toggle("Скрыть подписи иконок", isOn: $coordinator.tweakHideLabels)
-                    Toggle("Сетка App Switcher", isOn: $coordinator.tweakGridSwitcher)
-                    Toggle("Плавающий док", isOn: $coordinator.tweakFloatingDock)
+                Section("SpringBoard Tweaks") {
+                    Toggle("5 Icon Dock", isOn: $coordinator.tweakFiveIconDock)
+                    Toggle("Hide Icon Labels", isOn: $coordinator.tweakHideLabels)
+                    Toggle("Grid App Switcher", isOn: $coordinator.tweakGridSwitcher)
+                    Toggle("Floating Dock", isOn: $coordinator.tweakFloatingDock)
                     Toggle("Debug Overlay", isOn: $coordinator.tweakDebugOverlay)
                 }
-                Section("Движок") {
+                Section("Engine") {
                     LabeledContent("KRW", value: "ANE F2")
                     LabeledContent("Post-Exploit", value: "SBX / VFS / RemoteCall")
                 }
             }
-            .navigationTitle("Настройки")
+            .navigationTitle("Settings")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Готово") { showSettings = false }
+                    Button("Done") { showSettings = false }
                 }
             }
         }
@@ -481,18 +465,18 @@ struct ContentView: View {
         NavigationStack {
             List {
                 Section("Trollmine") {
-                    Text("Semi-jailbreak & tweak loader на базе ANE F2 KRW, SBX escape, VFS overwrite и SpringBoard RemoteCall.")
+                    Text("Semi-jailbreak & tweak loader powered by ANE F2 KRW, SBX escape, VFS overwrite and SpringBoard RemoteCall.")
                         .font(.footnote)
                 }
-                Section("Версия") {
-                    LabeledContent("Приложение", value: "Trollmine 0.1.0")
-                    LabeledContent("Архитектура", value: "arm64e")
+                Section("Version") {
+                    LabeledContent("App", value: "Trollmine")
+                    LabeledContent("Arch", value: "arm64e")
                 }
             }
-            .navigationTitle("О проекте")
+            .navigationTitle("Credits")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Готово") { showCredits = false }
+                    Button("Done") { showCredits = false }
                 }
             }
         }
