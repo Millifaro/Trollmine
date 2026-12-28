@@ -42,44 +42,60 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Package IPA
+      - name: Package unsigned IPA
         env:
           CONFIG: ${{ inputs.config || 'Release' }}
-          P12_B64: ${{ secrets.P12_BASE64 }}
-          P12_PASS: ${{ secrets.P12_PASSWORD }}
         run: |
-          set -x
           APP_PATH="build/DerivedData/Build/Products/${CONFIG}-iphoneos/Trollmine.app"
           printf '__attribute__((constructor)) static void tm_test_init(void) {}\n' | xcrun --sdk iphoneos clang -arch arm64e -mios-version-min=16.0 -shared -x c - -o "$APP_PATH/test_tweak.dylib"
-          if [ -n "$P12_B64" ]; then
-            python3 -c "import os, base64; open('/tmp/cert.p12', 'wb').write(base64.b64decode(os.environ['P12_B64']))"
-            KC="$HOME/Library/Keychains/build.keychain-db"
-            security create-keychain -p ci "$KC"
-            security list-keychains -d user -s "$KC" login.keychain
-            security default-keychain -s "$KC"
-            security unlock-keychain -p ci "$KC"
-            if ! security import /tmp/cert.p12 -k "$KC" -P "$P12_PASS" -T /usr/bin/codesign; then
-              openssl pkcs12 -legacy -in /tmp/cert.p12 -passin env:P12_PASS -nodes -out /tmp/cert.pem
-              openssl pkcs12 -export -in /tmp/cert.pem -out /tmp/cert_modern.p12 -passout env:P12_PASS
-              rm -f /tmp/cert.pem
-              security import /tmp/cert_modern.p12 -k "$KC" -P "$P12_PASS" -T /usr/bin/codesign
-              rm -f /tmp/cert_modern.p12
-            fi
-            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci "$KC"
-            IDENTITY=$(security find-identity -p codesigning "$KC" | grep -Eo '[0-9A-F]{40}' | head -n1)
-            if [ -z "$IDENTITY" ]; then
-              security find-identity -p codesigning "$KC"
-              exit 1
-            fi
-            codesign --force --sign "$IDENTITY" --keychain "$KC" --timestamp=none "$APP_PATH/test_tweak.dylib"
-            rm -f /tmp/cert.p12
-          fi
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/
-          (cd build && zip -qry Trollmine.ipa Payload)
+          (cd build && zip -qry Trollmine-unsigned.ipa Payload)
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Trollmine-unsigned-ipa
+          path: build/Trollmine-unsigned.ipa
+
+  sign-tweak:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download unsigned IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: Trollmine-unsigned-ipa
+          path: /tmp/in
+
+      - name: Sign test_tweak.dylib with zsign
+        env:
+          P12_B64: ${{ secrets.P12_BASE64 }}
+          P12_PASS: ${{ secrets.P12_PASSWORD }}
+          PROV_B64: ${{ secrets.MOBILEPROVISION_BASE64 }}
+        run: |
+          mkdir -p /tmp/ipa_work
+          unzip -q /tmp/in/Trollmine-unsigned.ipa -d /tmp/ipa_work
+          if [ -n "$P12_B64" ] && [ -n "$PROV_B64" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq build-essential libssl-dev zip unzip
+            git clone --depth 1 https://github.com/zhlynn/zsign.git /tmp/zsign
+            make -C /tmp/zsign/build/linux -j4
+            mkdir -p /tmp/dummy/Payload/Dummy.app/Frameworks
+            cp /tmp/ipa_work/Payload/Trollmine.app/Trollmine /tmp/dummy/Payload/Dummy.app/Trollmine
+            cp /tmp/ipa_work/Payload/Trollmine.app/Info.plist /tmp/dummy/Payload/Dummy.app/Info.plist
+            cp /tmp/ipa_work/Payload/Trollmine.app/test_tweak.dylib /tmp/dummy/Payload/Dummy.app/Frameworks/test_tweak.dylib
+            (cd /tmp/dummy && zip -qry /tmp/dummy.ipa Payload)
+            echo "$P12_B64" | base64 -d > /tmp/cert.p12
+            echo "$PROV_B64" | base64 -d > /tmp/profile.mobileprovision
+            /tmp/zsign/bin/zsign -k /tmp/cert.p12 -p "$P12_PASS" -m /tmp/profile.mobileprovision -o /tmp/dummy_signed.ipa /tmp/dummy.ipa
+            rm -f /tmp/cert.p12 /tmp/profile.mobileprovision
+            unzip -p /tmp/dummy_signed.ipa Payload/Dummy.app/Frameworks/test_tweak.dylib > /tmp/ipa_work/Payload/Trollmine.app/test_tweak.dylib
+          fi
+          (cd /tmp/ipa_work && zip -qry /tmp/Trollmine.ipa Payload)
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
           name: Trollmine-ipa
-          path: build/Trollmine.ipa
+          path: /tmp/Trollmine.ipa
