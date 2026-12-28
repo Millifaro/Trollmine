@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import UIKit
 
 enum PipelineStage: String {
@@ -40,16 +41,15 @@ final class EngineCoordinator: ObservableObject {
     @Published var isRunning = false
     @Published var logs: [String] = []
 
-    @Published var tweakFiveIconDock = false
-    @Published var tweakHideLabels = false
-    @Published var tweakGridSwitcher = false
-    @Published var tweakFloatingDock = false
-    @Published var tweakDebugOverlay = false
+    @AppStorage("tweak.fiveIconDock") var tweakFiveIconDock = false
+    @AppStorage("tweak.hideLabels") var tweakHideLabels = false
+    @AppStorage("tweak.gridSwitcher") var tweakGridSwitcher = false
+    @AppStorage("tweak.floatingDock") var tweakFloatingDock = false
+    @AppStorage("tweak.debugOverlay") var tweakDebugOverlay = false
 
     let deviceInfo = DeviceInfo.current()
 
     private let profileStore = ProfileStore()
-    private let bootstrapManager = BootstrapManager()
 
     func log(_ message: String) {
         logs.append("[\(stage.rawValue)] \(message)")
@@ -84,12 +84,12 @@ final class EngineCoordinator: ObservableObject {
 
             stage = .kernelRW
             log("Initializing ANE F2 KRW backend...")
-            let runResult = await Task.detached(priority: .userInitiated) { () -> (Bool, sm_krw_info_t, Bool, UInt32, Bool, Bool, Int32, Int32, Int32, Int32, Int32, BootstrapResult?) in
+            let runResult = await Task.detached(priority: .userInitiated) { () -> (Bool, sm_krw_info_t, Bool, UInt32, Bool, Bool, Int32, Int32, BootstrapResult?) in
                 var info = sm_krw_info_t()
                 guard let backend = trollmine_f2_krw_backend(),
                       let initFn = backend.pointee.initialize,
                       initFn(&info) else {
-                    return (false, info, false, 0, false, false, -1, 0, -1, -1, -1, nil)
+                    return (false, info, false, 0, false, false, -1, 0, nil)
                 }
                 var magic: UInt32 = 0
                 let hdrOK = trollmine_krw_verify_header(info.kernel_base, &magic)
@@ -99,17 +99,14 @@ final class EngineCoordinator: ObservableObject {
                 if respringOnly {
                     _ = trollmine_pe_respring()
                     backend.pointee.teardown?()
-                    return (true, info, hdrOK, magic, sbxOK, vfsOK, 0, 0, 0, 0, 0, nil)
+                    return (true, info, hdrOK, magic, sbxOK, vfsOK, 0, 0, nil)
                 }
 
                 let boot = BootstrapManager().stageEnvironment()
                 var appliedMask: Int32 = 0
                 let sbPid = trollmine_pe_run_springboard_stage(tweakCfg, &appliedMask)
-                let amfidPid = trollmine_pe_test_amfid_remotecall()
-                let lsdPid = trollmine_pe_probe_daemon_remotecall("lsd")
-                let installdPid = trollmine_pe_probe_daemon_remotecall("installd")
                 backend.pointee.teardown?()
-                return (true, info, hdrOK, magic, sbxOK, vfsOK, sbPid, appliedMask, amfidPid, lsdPid, installdPid, boot)
+                return (true, info, hdrOK, magic, sbxOK, vfsOK, sbPid, appliedMask, boot)
             }.value
 
             guard runResult.0 else {
@@ -132,27 +129,17 @@ final class EngineCoordinator: ObservableObject {
             }
 
             log(runResult.6 > 0 ? "SpringBoard RemoteCall getpid=\(runResult.6) (OK)" : "SpringBoard RemoteCall FAILED (code \(runResult.6))")
-            if runResult.8 > 0 {
-                log("amfid RemoteCall getpid=\(runResult.8) (OK)")
-            } else if runResult.8 == -10 {
-                log("amfid not running yet")
-            } else {
-                let err = trollmine_pe_last_error().map { String(cString: $0) } ?? ""
-                log("amfid RemoteCall FAILED (\(runResult.8): \(err))")
-            }
-            log("lsd RemoteCall: \(runResult.9 > 0 ? "getpid=\(runResult.9) (OK)" : "code \(runResult.9)")")
-            log("installd RemoteCall: \(runResult.10 > 0 ? "getpid=\(runResult.10) (OK)" : "code \(runResult.10)")")
             if runResult.7 != 0 {
                 log(String(format: "Applied SpringBoard tweaks mask=0x%x", runResult.7))
             }
 
             stage = .bootstrap
-            if let boot = runResult.11 {
+            if let boot = runResult.8 {
                 log(boot.summary)
             }
 
             stage = .ready
-            log("Layer 3 complete")
+            log("Ready")
         }
     }
 }

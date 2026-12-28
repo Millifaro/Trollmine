@@ -1,0 +1,84 @@
+name: Sign Sileo IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      sileo_deb_url:
+        description: "Sileo .deb URL (or direct .ipa URL if ends with .ipa)"
+        required: false
+        default: "https://getsileo.app/deb/sileo.deb"
+        type: string
+      bundle_id:
+        description: "Optional new Bundle ID (leave empty to keep)"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  sign-sileo:
+    runs-on: macos-15
+    steps:
+      - name: Check signing secrets
+        env:
+          P12_B64: ${{ secrets.P12_BASE64 }}
+          PROV_B64: ${{ secrets.MOBILEPROVISION_BASE64 }}
+        run: |
+          if [ -z "$P12_B64" ] || [ -z "$PROV_B64" ]; then
+            echo "::error::Add P12_BASE64, P12_PASSWORD, and MOBILEPROVISION_BASE64 in Repo Settings -> Secrets -> Actions"
+            exit 1
+          fi
+
+      - name: Install zsign dependencies
+        run: brew install openssl zstd binutils
+
+      - name: Build zsign
+        run: |
+          git clone --depth 1 https://github.com/zhlynn/zsign.git /tmp/zsign
+          cd /tmp/zsign
+          OPENSSL_PREFIX="$(brew --prefix openssl)"
+          g++ -std=c++11 src/*.cpp src/common/*.cpp -I"$OPENSSL_PREFIX/include" -L"$OPENSSL_PREFIX/lib" -lcrypto -O3 -o /tmp/zsign_bin
+
+      - name: Fetch and package Sileo
+        env:
+          SRC_URL: ${{ inputs.sileo_deb_url }}
+        run: |
+          mkdir -p /tmp/sileo_work/Payload
+          if [[ "$SRC_URL" == *.ipa ]]; then
+            curl -fL "$SRC_URL" -o /tmp/sileo_raw.ipa
+          else
+            curl -fL "$SRC_URL" -o /tmp/sileo.deb
+            cd /tmp/sileo_work
+            ar x /tmp/sileo.deb
+            DATA_TAR=$(ls data.tar.* | head -n1)
+            tar -xf "$DATA_TAR"
+            APP_DIR=$(find . -maxdepth 4 -name "Sileo.app" -type d | head -n1)
+            if [ -z "$APP_DIR" ]; then
+              echo "::error::Sileo.app not found inside .deb"
+              exit 1
+            fi
+            cp -R "$APP_DIR" /tmp/sileo_work/Payload/Sileo.app
+            cd /tmp/sileo_work
+            zip -qry /tmp/sileo_raw.ipa Payload
+          fi
+
+      - name: Sign Sileo IPA with .p12 and .mobileprovision
+        env:
+          P12_B64: ${{ secrets.P12_BASE64 }}
+          P12_PASS: ${{ secrets.P12_PASSWORD }}
+          PROV_B64: ${{ secrets.MOBILEPROVISION_BASE64 }}
+          NEW_BID: ${{ inputs.bundle_id }}
+        run: |
+          echo "$P12_B64" | base64 --decode > /tmp/cert.p12
+          echo "$PROV_B64" | base64 --decode > /tmp/profile.mobileprovision
+          ARGS=(-k /tmp/cert.p12 -p "$P12_PASS" -m /tmp/profile.mobileprovision -o /tmp/Sileo-signed.ipa -z 9)
+          if [ -n "$NEW_BID" ]; then
+            ARGS+=(-b "$NEW_BID")
+          fi
+          /tmp/zsign_bin "${ARGS[@]}" /tmp/sileo_raw.ipa
+          rm -f /tmp/cert.p12 /tmp/profile.mobileprovision
+
+      - name: Upload Signed Sileo IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sileo-signed-ipa
+          path: /tmp/Sileo-signed.ipa
