@@ -6,7 +6,7 @@ on:
       sileo_deb_url:
         description: "Sileo .deb URL (or direct .ipa URL if ends with .ipa)"
         required: false
-        default: "https://getsileo.app/deb/sileo.deb"
+        default: "https://github.com/Sileo/Sileo/releases/download/2.5.1/org.coolstar.sileo_2.5.1_iphoneos-arm64.deb"
         type: string
       bundle_id:
         description: "Optional new Bundle ID (leave empty to keep)"
