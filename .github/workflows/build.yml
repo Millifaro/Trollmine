@@ -1,56 +1,52 @@
-name: Build Trollmine IPA
+name: Build Trollmine IPA (Ubuntu/Theos)
 
 on:
   workflow_dispatch:
-    inputs:
-      config:
-        description: "Build configuration"
-        required: false
-        default: "Release"
-        type: choice
-        options:
-          - Release
-          - Debug
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ubuntu-latest
+    env:
+      THEOS: /home/runner/theos
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Build unsigned arm64e app
-        env:
-          CONFIG: ${{ inputs.config || 'Release' }}
+      - name: Install Linux build dependencies
         run: |
-          xcodebuild \
-            -project Trollmine.xcodeproj \
-            -scheme Trollmine \
-            -configuration "$CONFIG" \
-            -sdk iphoneos \
-            -derivedDataPath build/DerivedData \
-            ARCHS=arm64e \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            build
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential curl git fakeroot rsync zip unzip libtinfo6 perl
 
-      - name: Package IPA
-        env:
-          CONFIG: ${{ inputs.config || 'Release' }}
+      - name: Install Theos, Linux iOS toolchain, and iPhoneOS 16.5 SDK
         run: |
-          APP_PATH="build/DerivedData/Build/Products/${CONFIG}-iphoneos/Trollmine.app"
+          git clone --depth 1 --recursive https://github.com/theos/theos.git "$THEOS"
+          mkdir -p "$THEOS/toolchain" "$THEOS/sdks"
+          curl -fsSL https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz | tar -xJf - -C "$THEOS/toolchain/"
+          curl -fsSL https://github.com/theos/sdks/archive/refs/heads/master.tar.gz | tar -xzf - -C /tmp
+          cp -R /tmp/sdks-master/iPhoneOS16.5.sdk "$THEOS/sdks/"
+          rm -rf /tmp/sdks-master
+
+      - name: Stage TheosResources
+        run: |
+          mkdir -p TheosResources
+          cp Sources/ObjC/Info.plist TheosResources/Info.plist
+          cp Sources/App/Assets.xcassets/AppIcon.appiconset/*.png TheosResources/
+          cp Sources/App/Assets.xcassets/Background_Blue.imageset/blue.jpg TheosResources/Background_Blue.jpg
+          cp Resources/KRW/*.hwx TheosResources/
+          cp -R Resources/KRW/terminus_templates TheosResources/
+
+      - name: Build Trollmine.app with Theos
+        run: |
+          make -j$(nproc) FINALPACKAGE=0
+
+      - name: Package unsigned IPA
+        run: |
           mkdir -p build/Payload
+          APP_PATH=$(find .theos/obj -name "Trollmine.app" -type d | head -n1)
           cp -R "$APP_PATH" build/Payload/
           (cd build && zip -qry Trollmine.ipa Payload)
 
-      - name: Upload IPA
+      - name: Upload Trollmine IPA
         uses: actions/upload-artifact@v4
         with:
           name: Trollmine-ipa
