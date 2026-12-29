@@ -62,10 +62,6 @@ final class EngineCoordinator: ObservableObject {
     @Published var gravitonActive = false
 
     @AppStorage("tweak.fiveIconDock") var tweakFiveIconDock = false
-    @AppStorage("tweak.hideLabels") var tweakHideLabels = false
-    @AppStorage("tweak.gridSwitcher") var tweakGridSwitcher = false
-    @AppStorage("tweak.floatingDock") var tweakFloatingDock = false
-    @AppStorage("tweak.debugOverlay") var tweakDebugOverlay = false
     @AppStorage("tweak.iconTintEnabled") var tweakIconTintEnabled = false
     @AppStorage("tweak.iconTintR") var tweakIconTintR = 0.18
     @AppStorage("tweak.iconTintG") var tweakIconTintG = 0.53
@@ -94,10 +90,6 @@ final class EngineCoordinator: ObservableObject {
     var desiredMask: Int32 {
         var m: Int32 = 0
         if tweakFiveIconDock { m |= (1 << 0) }
-        if tweakHideLabels { m |= (1 << 1) }
-        if tweakGridSwitcher { m |= (1 << 2) }
-        if tweakFloatingDock { m |= (1 << 3) }
-        if tweakDebugOverlay { m |= (1 << 4) }
         return m
     }
 
@@ -124,11 +116,7 @@ final class EngineCoordinator: ObservableObject {
 
     private func currentTweakConfig() -> trollmine_tweak_config_t {
         trollmine_tweak_config_t(
-            five_icon_dock: tweakFiveIconDock,
-            hide_icon_labels: tweakHideLabels,
-            grid_app_switcher: tweakGridSwitcher,
-            floating_dock: tweakFloatingDock,
-            debug_overlay: tweakDebugOverlay
+            five_icon_dock: tweakFiveIconDock
         )
     }
 
@@ -139,13 +127,6 @@ final class EngineCoordinator: ObservableObject {
         steps.removeAll()
         statusText = respringOnly ? "Restarting SpringBoard..." : "Preparing Profile"
 
-        if !respringOnly {
-            // Avoid re-triggering iOS 27 SpringBoard crashes from previously saved experimental toggles.
-            tweakHideLabels = false
-            tweakGridSwitcher = false
-            tweakFloatingDock = false
-            tweakDebugOverlay = false
-        }
         let tweakCfg = currentTweakConfig()
 
         Task {
@@ -262,6 +243,10 @@ final class EngineCoordinator: ObservableObject {
         isRunning = true
         statusText = "Applying tweaks..."
         let tweakCfg = currentTweakConfig()
+        let tintEnabled = tweakIconTintEnabled
+        let tintR = tweakIconTintR
+        let tintG = tweakIconTintG
+        let tintB = tweakIconTintB
 
         // Always serialize all KRW/RemoteCall work onto gravityQueue to avoid double-init/teardown panics.
         gravityQueue.async { [weak self] in
@@ -286,6 +271,9 @@ final class EngineCoordinator: ObservableObject {
 
             var applied: Int32 = 0
             _ = trollmine_pe_run_springboard_stage(tweakCfg, &applied)
+            if tintEnabled {
+                _ = trollmine_apply_icon_tint(true, tintR, tintG, tintB)
+            }
 
             if didInitHere && !self.gravitonActive {
                 trollmine_f2_krw_backend()?.pointee.teardown?()

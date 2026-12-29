@@ -380,14 +380,6 @@ struct ContentView: View {
                     .padding(.vertical, 12)
                     rowDivider
                     tweakToggleRow(icon: "dock.rectangle", title: "5 Icon Dock", isOn: $coordinator.tweakFiveIconDock)
-                    rowDivider
-                    tweakToggleRow(icon: "textformat", title: "Hide Icon Labels", isOn: $coordinator.tweakHideLabels)
-                    rowDivider
-                    tweakToggleRow(icon: "square.grid.2x2", title: "Grid App Switcher", isOn: $coordinator.tweakGridSwitcher)
-                    rowDivider
-                    tweakToggleRow(icon: "rectangle.bottomthird.inset.filled", title: "Floating Dock", isOn: $coordinator.tweakFloatingDock)
-                    rowDivider
-                    tweakToggleRow(icon: "ladybug", title: "Debug Overlay", isOn: $coordinator.tweakDebugOverlay)
                 }
                 .background(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
