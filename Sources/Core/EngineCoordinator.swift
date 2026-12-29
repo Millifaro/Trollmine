@@ -257,29 +257,40 @@ final class EngineCoordinator: ObservableObject {
         statusText = "Applying tweaks..."
         let tweakCfg = currentTweakConfig()
 
-        Task {
-            defer { isRunning = false }
-            let mask = await Task.detached(priority: .userInitiated) { () -> Int32 in
+        // Always serialize all KRW/RemoteCall work onto gravityQueue to avoid double-init/teardown panics.
+        gravityQueue.async { [weak self] in
+            guard let self else { return }
+            var didInitHere = false
+            if !self.gravityKrwActive {
                 var info = sm_krw_info_t()
                 guard let backend = trollmine_f2_krw_backend(),
                       let initFn = backend.pointee.initialize,
                       initFn(&info) else {
-                    return -1
+                    DispatchQueue.main.async {
+                        self.isRunning = false
+                        self.stage = .failed
+                        self.statusText = "Failed to apply tweaks"
+                    }
+                    return
                 }
                 _ = trollmine_pe_escape_sandbox()
-                var applied: Int32 = 0
-                _ = trollmine_pe_run_springboard_stage(tweakCfg, &applied)
-                backend.pointee.teardown?()
-                return applied
-            }.value
+                self.gravityKrwActive = true
+                didInitHere = true
+            }
 
-            if mask >= 0 {
-                appliedMask |= mask
-                stage = .ready
-                statusText = needsRespringToDisable ? "Respring required to disable" : "Tweaks applied"
-            } else {
-                stage = .failed
-                statusText = "Failed to apply tweaks"
+            var applied: Int32 = 0
+            _ = trollmine_pe_run_springboard_stage(tweakCfg, &applied)
+
+            if didInitHere && !self.gravitonActive {
+                trollmine_f2_krw_backend()?.pointee.teardown?()
+                self.gravityKrwActive = false
+            }
+
+            DispatchQueue.main.async {
+                self.isRunning = false
+                self.appliedMask |= applied
+                self.stage = .ready
+                self.statusText = self.needsRespringToDisable ? "Respring required to disable" : "Tweaks applied"
             }
         }
     }
@@ -315,29 +326,27 @@ final class EngineCoordinator: ObservableObject {
             statusText = "Motion sensor unavailable"
             return
         }
-        motionManager.deviceMotionUpdateInterval = 1.0 / 25.0
+        motionManager.deviceMotionUpdateInterval = 1.0 / 50.0
         motionManager.startDeviceMotionUpdates(to: motionQueue) { [weak self] motion, _ in
             guard let self, let motion else { return }
             let now = CACurrentMediaTime()
 
             let acc = motion.userAcceleration
             let accelMag = sqrt(acc.x * acc.x + acc.y * acc.y + acc.z * acc.z)
-            if accelMag > 0.85 && (now - self.lastShakeTime) > 0.55 {
+            if accelMag > 0.62 && (now - self.lastShakeTime) > 1.4 {
                 self.lastShakeTime = now
                 Task { @MainActor in
-                    guard self.gravitonArmed else { return }
+                    guard self.gravitonArmed, !self.gravityStarting, !self.isRunning else { return }
                     if !self.gravitonActive {
                         self.triggerGravitonStart(withShake: true)
                     } else {
-                        self.gravityQueue.async {
-                            _ = trollmine_gravity_shake(0.45)
-                        }
+                        self.triggerGravitonResetOnly()
                     }
                 }
                 return
             }
 
-            if (now - self.lastTiltUpdate) >= 0.07 {
+            if (now - self.lastTiltUpdate) >= 0.06 {
                 let g = motion.gravity
                 let planar = sqrt(g.x * g.x + g.y * g.y)
                 if planar > 0.08 {
@@ -345,8 +354,9 @@ final class EngineCoordinator: ObservableObject {
                     let angle = atan2(-g.y, g.x)
                     let mag = min(1.8, max(0.35, planar * 1.15))
                     Task { @MainActor in
-                        guard self.gravitonArmed, self.gravitonActive else { return }
+                        guard self.gravitonArmed, self.gravitonActive, !self.gravityStarting else { return }
                         self.gravityQueue.async {
+                            guard self.gravityKrwActive else { return }
                             _ = trollmine_gravity_update(angle, mag)
                         }
                     }
@@ -356,7 +366,7 @@ final class EngineCoordinator: ObservableObject {
     }
 
     func triggerGravitonStart(withShake: Bool = false) {
-        guard !gravityStarting else { return }
+        guard !gravityStarting, !isRunning else { return }
         gravityStarting = true
         statusText = "Starting Graviton..."
 
@@ -390,17 +400,34 @@ final class EngineCoordinator: ObservableObject {
         }
     }
 
+    private func triggerGravitonResetOnly() {
+        guard !gravityStarting, !isRunning else { return }
+        gravityStarting = true
+        statusText = "Resetting icons..."
+
+        gravityQueue.async { [weak self] in
+            guard let self else { return }
+            _ = trollmine_gravity_stop()
+            DispatchQueue.main.async {
+                self.gravityStarting = false
+                self.gravitonActive = false
+                self.statusText = "Graviton enabled"
+            }
+        }
+    }
+
     func stopGraviton() {
         motionManager.stopDeviceMotionUpdates()
         stopSilentBackgroundAudio()
         gravitonArmed = false
         let wasActive = gravitonActive
         gravitonActive = false
-        statusText = "Graviton stopped"
+        isRunning = true
+        statusText = "Stopping Graviton..."
 
         gravityQueue.async { [weak self] in
             guard let self else { return }
-            if wasActive {
+            if wasActive || self.gravityKrwActive {
                 _ = trollmine_gravity_stop()
             }
             if self.gravityKrwActive {
@@ -408,6 +435,8 @@ final class EngineCoordinator: ObservableObject {
                 self.gravityKrwActive = false
             }
             DispatchQueue.main.async {
+                self.isRunning = false
+                self.statusText = "Graviton stopped"
                 self.endBgTask()
             }
         }
