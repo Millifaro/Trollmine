@@ -379,6 +379,37 @@ struct ContentView: View {
                     .padding(.horizontal, 18)
                     .padding(.vertical, 12)
                     rowDivider
+                    HStack(spacing: 14) {
+                        Image(systemName: "cube.transparent")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundColor(.white.opacity(0.92))
+                            .frame(width: 24)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Cylinder")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundColor(.white)
+                            Picker("", selection: $coordinator.tweakCylinderStyle) {
+                                Text("Cube (Out)").tag(0)
+                                Text("Cube (In)").tag(1)
+                                Text("Fade").tag(2)
+                                Text("Spin").tag(3)
+                                Text("Flip").tag(4)
+                            }
+                            .pickerStyle(.menu)
+                            .tint(.white.opacity(0.75))
+                            .labelsHidden()
+                        }
+                        Spacer()
+                        Toggle("", isOn: Binding(
+                            get: { coordinator.cylinderActive },
+                            set: { coordinator.setCylinderActive($0) }
+                        ))
+                        .labelsHidden()
+                        .tint(TrollmineTheme.accentBlue)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    rowDivider
                     tweakToggleRow(icon: "dock.rectangle", title: "5 Icon Dock", isOn: $coordinator.tweakFiveIconDock)
                 }
                 .background(

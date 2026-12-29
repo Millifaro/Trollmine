@@ -60,12 +60,14 @@ final class EngineCoordinator: ObservableObject {
     @Published var logs: [String] = []
     @Published var gravitonArmed = false
     @Published var gravitonActive = false
+    @Published var cylinderActive = false
 
     @AppStorage("tweak.fiveIconDock") var tweakFiveIconDock = false
     @AppStorage("tweak.iconTintEnabled") var tweakIconTintEnabled = false
     @AppStorage("tweak.iconTintR") var tweakIconTintR = 0.18
     @AppStorage("tweak.iconTintG") var tweakIconTintG = 0.53
     @AppStorage("tweak.iconTintB") var tweakIconTintB = 1.0
+    @AppStorage("tweak.cylinderStyle") var tweakCylinderStyle: Int = 0
 
     let deviceInfo = DeviceInfo.current()
 
@@ -84,7 +86,10 @@ final class EngineCoordinator: ObservableObject {
     private var tiltInFlight = false
     private var lastSpikeTime: TimeInterval = 0
     private var lastShakeTime: TimeInterval = 0
+    private var gravitonStartedAt: TimeInterval = 0
     private var lastTiltUpdate: TimeInterval = 0
+    private var cylinderTimer: Timer?
+    private var cylinderInFlight = false
     private var bgTaskId: UIBackgroundTaskIdentifier = .invalid
 
     var desiredMask: Int32 {
@@ -275,7 +280,7 @@ final class EngineCoordinator: ObservableObject {
                 _ = trollmine_apply_icon_tint(true, tintR, tintG, tintB)
             }
 
-            if didInitHere && !self.gravitonActive {
+            if didInitHere && !self.gravitonActive && !self.cylinderActive {
                 trollmine_f2_krw_backend()?.pointee.teardown?()
                 self.gravityKrwActive = false
             }
@@ -328,7 +333,8 @@ final class EngineCoordinator: ObservableObject {
             let acc = motion.userAcceleration
             let accelMag = sqrt(acc.x * acc.x + acc.y * acc.y + acc.z * acc.z)
             // Double-spike shake detection: picking up the phone won't trigger, real shake catches fast.
-            if accelMag > 1.45 && (now - self.lastShakeTime) > 0.9 {
+            // Exact 1.0s cooldown after drop shake before returning icons.
+            if accelMag > 1.45 && (now - self.lastShakeTime) > 1.0 {
                 if self.lastSpikeTime > 0 && (now - self.lastSpikeTime) < 0.65 {
                     self.lastSpikeTime = 0
                     self.lastShakeTime = now
@@ -336,7 +342,7 @@ final class EngineCoordinator: ObservableObject {
                         guard self.gravitonArmed, !self.gravityStarting, !self.isRunning else { return }
                         if !self.gravitonActive {
                             self.triggerGravitonStart(withShake: true)
-                        } else {
+                        } else if (CACurrentMediaTime() - self.gravitonStartedAt) >= 1.0 {
                             self.triggerGravitonResetOnly()
                         }
                     }
@@ -402,6 +408,9 @@ final class EngineCoordinator: ObservableObject {
             DispatchQueue.main.async {
                 self.gravityStarting = false
                 self.gravitonActive = ok
+                if ok {
+                    self.gravitonStartedAt = CACurrentMediaTime()
+                }
                 self.statusText = ok ? "Graviton active" : "Graviton failed to start"
             }
         }
@@ -425,7 +434,9 @@ final class EngineCoordinator: ObservableObject {
 
     func stopGraviton() {
         motionManager.stopDeviceMotionUpdates()
-        stopSilentBackgroundAudio()
+        if !cylinderActive {
+            stopSilentBackgroundAudio()
+        }
         gravitonArmed = false
         let wasActive = gravitonActive
         gravitonActive = false
@@ -437,14 +448,89 @@ final class EngineCoordinator: ObservableObject {
             if wasActive || self.gravityKrwActive {
                 _ = trollmine_gravity_stop()
             }
-            if self.gravityKrwActive {
+            if self.gravityKrwActive && !self.cylinderActive {
                 trollmine_f2_krw_backend()?.pointee.teardown?()
                 self.gravityKrwActive = false
             }
             DispatchQueue.main.async {
                 self.isRunning = false
                 self.statusText = "Graviton stopped"
-                self.endBgTask()
+                if !self.cylinderActive {
+                    self.endBgTask()
+                }
+            }
+        }
+    }
+
+    func setCylinderActive(_ active: Bool) {
+        if active {
+            startCylinder()
+        } else {
+            stopCylinder()
+        }
+    }
+
+    private func startCylinder() {
+        guard !cylinderActive else { return }
+        cylinderActive = true
+        statusText = "Cylinder enabled"
+        startSilentBackgroundAudio()
+        if bgTaskId == .invalid {
+            bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "TrollmineCylinder") { [weak self] in
+                Task { @MainActor in
+                    self?.endBgTask()
+                }
+            }
+        }
+
+        cylinderTimer?.invalidate()
+        cylinderTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.cylinderActive, !self.cylinderInFlight, !self.isRunning else { return }
+                let style = Int32(self.tweakCylinderStyle)
+                self.cylinderInFlight = true
+                self.gravityQueue.async {
+                    if !self.gravityKrwActive {
+                        var info = sm_krw_info_t()
+                        guard let backend = trollmine_f2_krw_backend(),
+                              let initFn = backend.pointee.initialize,
+                              initFn(&info) else {
+                            self.cylinderInFlight = false
+                            return
+                        }
+                        _ = trollmine_pe_escape_sandbox()
+                        self.gravityKrwActive = true
+                    }
+                    _ = trollmine_cylinder_tick(style)
+                    self.cylinderInFlight = false
+                }
+            }
+        }
+    }
+
+    func stopCylinder() {
+        cylinderTimer?.invalidate()
+        cylinderTimer = nil
+        cylinderActive = false
+        if !gravitonArmed {
+            stopSilentBackgroundAudio()
+        }
+        statusText = "Stopping Cylinder..."
+
+        gravityQueue.async { [weak self] in
+            guard let self else { return }
+            if self.gravityKrwActive {
+                _ = trollmine_cylinder_reset()
+                if !self.gravitonActive {
+                    trollmine_f2_krw_backend()?.pointee.teardown?()
+                    self.gravityKrwActive = false
+                }
+            }
+            DispatchQueue.main.async {
+                self.statusText = "Cylinder stopped"
+                if !self.gravitonArmed {
+                    self.endBgTask()
+                }
             }
         }
     }
@@ -508,7 +594,7 @@ final class EngineCoordinator: ObservableObject {
 
             let ok = trollmine_apply_icon_tint(enabled, r, g, b)
 
-            if didInitHere && !self.gravitonActive {
+            if didInitHere && !self.gravitonActive && !self.cylinderActive {
                 trollmine_f2_krw_backend()?.pointee.teardown?()
                 self.gravityKrwActive = false
             }
