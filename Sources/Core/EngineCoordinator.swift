@@ -66,6 +66,10 @@ final class EngineCoordinator: ObservableObject {
     @AppStorage("tweak.gridSwitcher") var tweakGridSwitcher = false
     @AppStorage("tweak.floatingDock") var tweakFloatingDock = false
     @AppStorage("tweak.debugOverlay") var tweakDebugOverlay = false
+    @AppStorage("tweak.iconTintEnabled") var tweakIconTintEnabled = false
+    @AppStorage("tweak.iconTintR") var tweakIconTintR = 0.18
+    @AppStorage("tweak.iconTintG") var tweakIconTintG = 0.53
+    @AppStorage("tweak.iconTintB") var tweakIconTintB = 1.0
 
     let deviceInfo = DeviceInfo.current()
 
@@ -81,6 +85,8 @@ final class EngineCoordinator: ObservableObject {
     private var silentEngine: AVAudioEngine?
     private var gravityKrwActive = false
     private var gravityStarting = false
+    private var tiltInFlight = false
+    private var lastSpikeTime: TimeInterval = 0
     private var lastShakeTime: TimeInterval = 0
     private var lastTiltUpdate: TimeInterval = 0
     private var bgTaskId: UIBackgroundTaskIdentifier = .invalid
@@ -333,31 +339,44 @@ final class EngineCoordinator: ObservableObject {
 
             let acc = motion.userAcceleration
             let accelMag = sqrt(acc.x * acc.x + acc.y * acc.y + acc.z * acc.z)
-            if accelMag > 0.62 && (now - self.lastShakeTime) > 1.4 {
-                self.lastShakeTime = now
-                Task { @MainActor in
-                    guard self.gravitonArmed, !self.gravityStarting, !self.isRunning else { return }
-                    if !self.gravitonActive {
-                        self.triggerGravitonStart(withShake: true)
-                    } else {
-                        self.triggerGravitonResetOnly()
+            // Double-spike shake detection: picking up the phone won't trigger, real shake catches fast.
+            if accelMag > 1.45 && (now - self.lastShakeTime) > 0.9 {
+                if self.lastSpikeTime > 0 && (now - self.lastSpikeTime) < 0.65 {
+                    self.lastSpikeTime = 0
+                    self.lastShakeTime = now
+                    Task { @MainActor in
+                        guard self.gravitonArmed, !self.gravityStarting, !self.isRunning else { return }
+                        if !self.gravitonActive {
+                            self.triggerGravitonStart(withShake: true)
+                        } else {
+                            self.triggerGravitonResetOnly()
+                        }
                     }
+                    return
+                } else {
+                    self.lastSpikeTime = now
                 }
-                return
             }
 
-            if (now - self.lastTiltUpdate) >= 0.06 {
+            // Never backlog tilt updates on gravityQueue (keeps reset shake instant!).
+            if !self.tiltInFlight && (now - self.lastTiltUpdate) >= 0.08 {
                 let g = motion.gravity
                 let planar = sqrt(g.x * g.x + g.y * g.y)
                 if planar > 0.08 {
                     self.lastTiltUpdate = now
                     let angle = atan2(-g.y, g.x)
                     let mag = min(1.8, max(0.35, planar * 1.15))
+                    self.tiltInFlight = true
                     Task { @MainActor in
-                        guard self.gravitonArmed, self.gravitonActive, !self.gravityStarting else { return }
+                        guard self.gravitonArmed, self.gravitonActive, !self.gravityStarting else {
+                            self.tiltInFlight = false
+                            return
+                        }
                         self.gravityQueue.async {
-                            guard self.gravityKrwActive else { return }
-                            _ = trollmine_gravity_update(angle, mag)
+                            if self.gravityKrwActive {
+                                _ = trollmine_gravity_update(angle, mag)
+                            }
+                            self.tiltInFlight = false
                         }
                     }
                 }
@@ -469,6 +488,48 @@ final class EngineCoordinator: ObservableObject {
         silentEngine?.stop()
         silentEngine = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    func applyIconTint() {
+        guard !isRunning else { return }
+        isRunning = true
+        let enabled = tweakIconTintEnabled
+        let r = tweakIconTintR
+        let g = tweakIconTintG
+        let b = tweakIconTintB
+        statusText = enabled ? "Applying icon tint..." : "Clearing icon tint..."
+
+        gravityQueue.async { [weak self] in
+            guard let self else { return }
+            var didInitHere = false
+            if !self.gravityKrwActive {
+                var info = sm_krw_info_t()
+                guard let backend = trollmine_f2_krw_backend(),
+                      let initFn = backend.pointee.initialize,
+                      initFn(&info) else {
+                    DispatchQueue.main.async {
+                        self.isRunning = false
+                        self.statusText = "Icon tint KRW failed"
+                    }
+                    return
+                }
+                _ = trollmine_pe_escape_sandbox()
+                self.gravityKrwActive = true
+                didInitHere = true
+            }
+
+            let ok = trollmine_apply_icon_tint(enabled, r, g, b)
+
+            if didInitHere && !self.gravitonActive {
+                trollmine_f2_krw_backend()?.pointee.teardown?()
+                self.gravityKrwActive = false
+            }
+
+            DispatchQueue.main.async {
+                self.isRunning = false
+                self.statusText = ok ? (enabled ? "Icon tint applied" : "Icon tint cleared") : "Icon tint not supported"
+            }
+        }
     }
 
     private func endBgTask() {

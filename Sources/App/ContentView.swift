@@ -342,6 +342,43 @@ struct ContentView: View {
                         )
                     )
                     rowDivider
+                    HStack(spacing: 14) {
+                        Image(systemName: "paintbrush.fill")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundColor(.white.opacity(0.92))
+                            .frame(width: 24)
+                        Text("Tinted Icons")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundColor(.white)
+                        Spacer()
+                        ColorPicker("", selection: Binding(
+                            get: {
+                                Color(red: coordinator.tweakIconTintR, green: coordinator.tweakIconTintG, blue: coordinator.tweakIconTintB)
+                            },
+                            set: { newColor in
+                                let ui = UIColor(newColor)
+                                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                                if ui.getRed(&r, green: &g, blue: &b, alpha: &a) {
+                                    coordinator.tweakIconTintR = Double(r)
+                                    coordinator.tweakIconTintG = Double(g)
+                                    coordinator.tweakIconTintB = Double(b)
+                                }
+                            }
+                        ), supportsOpacity: false)
+                        .labelsHidden()
+                        Toggle("", isOn: Binding(
+                            get: { coordinator.tweakIconTintEnabled },
+                            set: { val in
+                                coordinator.tweakIconTintEnabled = val
+                                coordinator.applyIconTint()
+                            }
+                        ))
+                        .labelsHidden()
+                        .tint(TrollmineTheme.accentBlue)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    rowDivider
                     tweakToggleRow(icon: "dock.rectangle", title: "5 Icon Dock", isOn: $coordinator.tweakFiveIconDock)
                     rowDivider
                     tweakToggleRow(icon: "textformat", title: "Hide Icon Labels", isOn: $coordinator.tweakHideLabels)
